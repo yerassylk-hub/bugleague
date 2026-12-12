@@ -1,0 +1,8 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="PackedScene" path="res://arenas/test_arena/test_arena.tscn" id="1_arena"]
+[ext_resource type="PackedScene" path="res://bugs/rhino_beetle/rhino_beetle.tscn" id="2_rhino"]
+[ext_resource type="PackedScene" path="res://bugs/mantis/mantis.tscn" id="3_mantis"]
+
+[node name="MantisTestArena" instance=ExtResource("1_arena")]
+bug_scenes = Array[PackedScene]([ExtResource("2_rhino"), ExtResource("3_mantis")])
