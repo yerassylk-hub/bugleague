@@ -25,8 +25,8 @@ const INFO: Dictionary = {
 		"scene": "res://bugs/firefly/firefly.tscn",
 	},
 	"dragonfly": {
-		"name": "Стрекоза",
-		"desc": "Лёгкая, парит на крыльях. «Порыв ветра»: сдувает всех впереди.",
+		"name": "Dragonfly",
+		"desc": "Light and hovering. GUST: a wing blast that blows away everyone in front.",
 		"scene": "res://bugs/dragonfly/dragonfly.tscn",
 	},
 }
