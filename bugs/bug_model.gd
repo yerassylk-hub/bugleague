@@ -43,6 +43,7 @@ var _ko: bool = false
 var _hop_tween: Tween
 var _dizzy: Node3D
 var _dust: CPUParticles3D
+var _trail: CPUParticles3D
 
 
 func _init() -> void:
@@ -239,6 +240,7 @@ func finish() -> void:
 	add_child(_dizzy)
 	for i in 3:
 		var s := Sprite3D.new()
+		s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		s.texture = Fx.star_texture()
 		s.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		s.pixel_size = 0.0045
@@ -271,6 +273,35 @@ func finish() -> void:
 	_dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_dust.position = Vector3(0, 0.1, -r * 0.8)
 	add_child(_dust)
+	# След-«шлейф», когда жука отбросило быстрее, чем он бегает сам.
+	_trail = CPUParticles3D.new()
+	var tq := QuadMesh.new()
+	tq.size = Vector2(0.5, 0.5)
+	_trail.mesh = tq
+	_trail.material_override = Fx.particle_material(false)
+	_trail.amount = 24
+	_trail.lifetime = 0.35
+	_trail.emitting = false
+	_trail.local_coords = false
+	_trail.direction = Vector3.UP
+	_trail.spread = 10.0
+	_trail.initial_velocity_min = 0.0
+	_trail.initial_velocity_max = 0.2
+	_trail.gravity = Vector3.ZERO
+	_trail.scale_amount_min = 0.7
+	_trail.scale_amount_max = 1.1
+	var tc := Color(1, 1, 1) if bug == null else bug.player_color().lightened(0.35)
+	var tg := Gradient.new()
+	tg.set_color(0, Color(tc, 0.55))
+	tg.set_color(1, Color(tc, 0.0))
+	_trail.color_ramp = tg
+	var curve := Curve.new()
+	curve.add_point(Vector2(0, 1))
+	curve.add_point(Vector2(1, 0.2))
+	_trail.scale_amount_curve = curve
+	_trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_trail.position = Vector3(0, center_y, 0)
+	add_child(_trail)
 	_prev_yaw = rotation.y
 
 
@@ -292,6 +323,7 @@ func _add_player_marker(r: float) -> void:
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(ring)
 	var tag := Label3D.new()
+	tag.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mine := GameManager.online and bug.peer_id == multiplayer.get_unique_id()
 	tag.text = "YOU" if mine else "P%d" % bug.player_id
 	tag.font = UiStyle.font()
@@ -331,7 +363,7 @@ func play(kind: String, v: Vector3 = Vector3.ZERO) -> void:
 		"attack":
 			_anim_attack()
 		"hit":
-			_anim_hit()
+			_anim_hit(v)
 		"ability":
 			_flash = 0.5
 			_squash = Vector3(1.2, 0.8, 1.2)
@@ -357,9 +389,17 @@ func _anim_attack() -> void:
 	_squash = Vector3(0.85, 1.1, 1.3)
 	var front := global_position + global_basis.z * 0.9 + Vector3.UP * 0.4
 	Fx.burst(fx_root(), front, Color(1, 1, 1, 0.9), 6, 3.0, 0.25, false, 0.0, 0.3)
+	if bug != null:
+		var reach := bug.body_radius + bug.attack_range * 0.8
+		Fx.swoosh(fx_root(), global_position, rotation.y, Color(1, 1, 1, 0.95), reach, bug.attack_arc_deg)
 
 
-func _anim_hit() -> void:
+func _anim_hit(v: Vector3 = Vector3.ZERO) -> void:
+	# Звезда-вспышка на стороне, откуда прилетел удар.
+	var from := Vector3(-v.x, 0, -v.z)
+	var r := bug.body_radius if bug != null else 0.5
+	var contact := global_position + (from.normalized() * r * 0.9 if from.length() > 0.01 else Vector3.ZERO)
+	Fx.impact(fx_root(), contact + Vector3.UP * (center_y + 0.15), Color(1, 0.95, 0.6), 1.5)
 	_squash = Vector3(1.35, 0.7, 1.35)
 	_flash = 1.0
 	hop_to(0.3, 0.08, 0.25)
@@ -382,6 +422,7 @@ func _anim_spawn() -> void:
 func _anim_ko(v: Vector3) -> void:
 	_ko = true
 	_dust.emitting = false
+	_trail.emitting = false
 	_dizzy.visible = false
 	var dir := Vector3(v.x, 0, v.z)
 	dir = dir.normalized() if dir.length() > 0.1 else -global_basis.z
@@ -392,6 +433,9 @@ func _anim_ko(v: Vector3) -> void:
 	# Плюх в воду, потом улетаем вверх со звёздочками.
 	Fx.burst(root, start, Color(0.6, 0.85, 1.0, 0.9), 18, 7.0, 0.35, false, -14.0, 0.8)
 	Fx.ring(root, start + Vector3.DOWN * 0.3, Color(0.85, 0.95, 1.0, 0.9), 3.0, 0.6)
+	Fx.ripples(root, start + Vector3.DOWN * 0.3, 3, 2.5)
+	Fx.burst(root, start, Color(0.85, 0.95, 1.0, 0.95), 10, 11.0, 0.45, false, -22.0, 0.7)
+	Fx.hitstop(root, 0.12, 0.1)
 	Fx.shake(self, 0.5)
 	var tw := create_tween().set_parallel()
 	tw.tween_property(self, "global_position", start + dir * 6.0 + Vector3.UP * 8.0, 1.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
@@ -425,6 +469,8 @@ func _on_flip(flipped: bool) -> void:
 	if flipped:
 		hop_to(1.1, 0.2, 0.4)
 		Fx.burst(fx_root(), global_position + Vector3.UP * 0.8, Color(1, 0.9, 0.3), 8, 4.0, 0.4)
+		if bug != null and not bug.showcase:
+			Fx.flip_burst(fx_root(), global_position, bug.player_color())
 	else:
 		hop_to(0.7, 0.15, 0.3)
 		Fx.burst(fx_root(), global_position + Vector3.UP * 0.1, Color(0.95, 0.9, 0.75, 0.8), 8, 2.0, 0.4, false, 1.0, 0.5)
@@ -519,5 +565,6 @@ func _process(delta: float) -> void:
 		_dizzy.rotation.y += delta * 5.0
 
 	_dust.emitting = k > 0.55 and not flipped and bug != null and not bug.showcase
+	_trail.emitting = k > 1.15 and bug != null and not bug.showcase
 	if bug != null:
 		bug.animate_model(self, delta)

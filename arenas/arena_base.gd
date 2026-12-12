@@ -460,14 +460,32 @@ func _update_camera(delta: float) -> void:
 	for b in alive:
 		spread = maxf(spread, b.global_position.distance_to(center))
 	_cam_target = _cam_target.lerp(center * 0.35, 1.0 - exp(-2.0 * delta))
-	var zoom := clampf(0.85 + spread / 22.0, 0.85, 1.15)
+	var zoom := clampf(1.18 + spread / 26.0, 1.18, 1.4)
 	_shake = move_toward(_shake, 0.0, delta * 2.5)
 	var jitter := Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * _shake * 0.4
 	camera.position = _cam_target + camera_offset * zoom + jitter
-	camera.look_at(_cam_target + Vector3(0, 0, 0.6) + jitter * 0.5)
+	# Точка взгляда чуть ниже центра: сверху остаётся место под карточки игроков.
+	camera.look_at(_cam_target + Vector3(0, 0, 0.35) + jitter * 0.5)
 
 
 # --- Помощники для арен -----------------------------------------------------------
+
+const VIGNETTE_SHADER: Shader = preload("res://art/shaders/vignette.gdshader")
+
+
+## Мягкое затемнение по краям экрана (фокус на арене).
+func add_vignette() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 0
+	var rect := ColorRect.new()
+	rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var m := ShaderMaterial.new()
+	m.shader = VIGNETTE_SHADER
+	rect.material = m
+	layer.add_child(rect)
+	add_child(layer)
+
 
 ## Небо, свет и тонмаппинг в общем мульт-стиле. Цвета неба — у каждой арены свои.
 func make_environment(top: Color, horizon: Color, ground: Color, ambient: Color, exposure: float = 0.85) -> void:
@@ -489,9 +507,16 @@ func make_environment(top: Color, horizon: Color, ground: Color, ambient: Color,
 	env.glow_enabled = true
 	env.glow_intensity = 0.3
 	env.glow_hdr_threshold = 1.2
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 1.1
+	env.adjustment_contrast = 1.05
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
+	sun.shadow_blur = 1.5
+	sun.directional_shadow_max_distance = 40.0
+	add_vignette()
 
 
 ## Плоский цилиндр (диск) — основа для полов.

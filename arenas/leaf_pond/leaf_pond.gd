@@ -1,8 +1,9 @@
 extends ArenaBase
-## Арена «Листок над лужей»: круглый лист на воде, капли росы — препятствия.
+## Арена «Листок над лужей»: лист с зубчатым краем на воде, капли росы — препятствия.
 ## Раунды, режимы и камера — в ArenaBase (arenas/arena_base.gd).
 
 const WATER_SHADER: Shader = preload("res://art/shaders/water.gdshader")
+const LEAF_SHADER: Shader = preload("res://art/shaders/leaf.gdshader")
 
 @export var leaf_radius: float = 8.0
 
@@ -36,20 +37,39 @@ func build_world() -> void:
 	sm.ground_bottom_color = Color(0.2, 0.45, 0.6)
 	sky.sky_material = sm
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.55, 0.62, 0.75)
-	env.ambient_light_energy = 0.55
+	env.ambient_light_color = Color(0.62, 0.68, 0.8)
+	env.ambient_light_energy = 0.6
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 0.8
+	env.tonemap_exposure = 0.88
+	env.tonemap_white = 1.2
 	env.glow_enabled = true
-	env.glow_intensity = 0.3
-	env.glow_hdr_threshold = 1.2
+	env.glow_intensity = 0.45
+	env.glow_bloom = 0.04
+	env.glow_hdr_threshold = 1.05
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	# Лёгкая дымка вдали: камыши и кувшинки уходят в воздух, арена — в фокусе.
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_light_color = Color(0.72, 0.84, 0.9)
+	env.fog_depth_begin = 24.0
+	env.fog_depth_end = 70.0
+	env.fog_density = 0.5
+	env.fog_sky_affect = 0.0
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 1.12
+	env.adjustment_contrast = 1.05
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
-	sun.rotation_degrees = Vector3(-55, -35, 0)
-	sun.light_energy = 1.0
+	# Тёплое послеполуденное солнце сбоку: длинные мягкие тени подчёркивают объём жуков.
+	sun.rotation_degrees = Vector3(-50, -40, 0)
+	sun.light_color = Color(1.0, 0.93, 0.8)
+	sun.light_energy = 1.15
+	sun.shadow_blur = 1.5
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 40.0
+	add_vignette()
 
 	# Вода.
 	var water := MeshInstance3D.new()
@@ -61,6 +81,9 @@ func build_world() -> void:
 	var wm := ShaderMaterial.new()
 	wm.shader = WATER_SHADER
 	wm.set_shader_parameter("leaf_radius", leaf_radius)
+	wm.set_shader_parameter("tip", LeafMesh.TIP)
+	wm.set_shader_parameter("serration", LeafMesh.SERRATION)
+	wm.set_shader_parameter("teeth", LeafMesh.TEETH)
 	water.material_override = wm
 	water.position.y = -0.35
 	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -71,35 +94,17 @@ func build_world() -> void:
 	leaf.name = "Leaf"
 	add_child(leaf)
 	floor_node = leaf
-	var green := Color(0.4, 0.62, 0.3)
-	var vein := Color(0.5, 0.72, 0.38)
-	var top := CylinderMesh.new()
-	top.top_radius = leaf_radius + 0.25
-	top.bottom_radius = leaf_radius
-	top.height = 0.3
-	top.radial_segments = 64
-	Decor.mesh(leaf, top, green, Vector3(0, -0.15, 0))
-	var tip := CylinderMesh.new()
-	tip.top_radius = 3.6
-	tip.bottom_radius = 3.4
-	tip.height = 0.28
-	tip.radial_segments = 4
-	Decor.mesh(leaf, tip, green, Vector3(0, -0.16, -leaf_radius + 0.2), Vector3(0.5, 1, 1))
-	Decor.mesh(leaf, BugModel.capsule(0.28, 5.0), Color(0.5, 0.68, 0.26), Vector3(0, -0.2, leaf_radius + 1.8), Vector3.ONE, Vector3(90, 0, 0))
-	var mid := BoxMesh.new()
-	mid.size = Vector3(0.22, 0.05, leaf_radius * 2.0 + 1.5)
-	Decor.mesh(leaf, mid, vein, Vector3(0, 0.01, -0.75), Vector3.ONE, Vector3.ZERO, 0.1, false)
-	var r := leaf_radius - 0.6
-	for i in 5:
-		var s := Vector3(0, 0, lerpf(4.8, -5.2, i / 4.0))
-		for side: float in [-1.0, 1.0]:
-			var d := Vector3(side * 0.77, 0, -0.64).normalized()
-			var sd := s.dot(d)
-			var length := -sd + sqrt(sd * sd - s.length_squared() + r * r)
-			var box := BoxMesh.new()
-			box.size = Vector3(0.14, 0.04, length)
-			Decor.mesh(leaf, box, vein, s + d * length * 0.5 + Vector3(0, 0.01, 0), Vector3.ONE,
-				Vector3(0, rad_to_deg(atan2(d.x, d.z)), 0), 0.1, false)
+	# Верх листа — свой меш с зубчатым краем и кончиком, раскраска и прожилки — в leaf.gdshader.
+	var leaf_mi := MeshInstance3D.new()
+	leaf_mi.mesh = LeafMesh.build(leaf_radius, 0.32)
+	var lm := ShaderMaterial.new()
+	lm.shader = LEAF_SHADER
+	lm.set_shader_parameter("radius", leaf_radius)
+	leaf_mi.material_override = lm
+	leaf_mi.position.y = 0.0
+	leaf.add_child(leaf_mi)
+	# Черешок.
+	Decor.mesh(leaf, BugModel.capsule(0.28, 5.0), Color(0.5, 0.68, 0.26), Vector3(0, -0.2, leaf_radius + 2.2), Vector3.ONE, Vector3(90, 0, 0))
 
 	# Капли росы — препятствия.
 	Decor.dew_drop(self, Vector3(-4.6, 0, 1.2), 0.7)
