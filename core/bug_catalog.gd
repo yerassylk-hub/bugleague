@@ -5,23 +5,23 @@ const IDS: Array[String] = ["rhino_beetle", "mantis", "ant", "firefly"]
 
 const INFO: Dictionary = {
 	"rhino_beetle": {
-		"name": "Носорог",
-		"desc": "Тяжёлый танк. «Таран»: рывок рогом, переворачивает.",
+		"name": "Rhino Beetle",
+		"desc": "Heavy and hard to flip. CHARGE: a horn dash that flips anyone it hits.",
 		"scene": "res://bugs/rhino_beetle/rhino_beetle.tscn",
 	},
 	"mantis": {
-		"name": "Богомол",
-		"desc": "Лёгкий, длинные лапы. «Парирование»: отбивает удар назад.",
+		"name": "Mantis",
+		"desc": "Light, long reach. PARRY: catches a hit and sends it back stronger.",
 		"scene": "res://bugs/mantis/mantis.tscn",
 	},
 	"ant": {
-		"name": "Муравей",
-		"desc": "Самый быстрый. «Прыжок»: перелетает и бьёт волной.",
+		"name": "Ant",
+		"desc": "The fastest bug. LEAP: jumps over rivals and lands with a shockwave.",
 		"scene": "res://bugs/ant/ant.tscn",
 	},
 	"firefly": {
-		"name": "Светлячок",
-		"desc": "Хитрый. «Вспышка»: ослепляет и расталкивает всех.",
+		"name": "Firefly",
+		"desc": "Tricky. FLASH: blinds everyone nearby and knocks them back.",
 		"scene": "res://bugs/firefly/firefly.tscn",
 	},
 }

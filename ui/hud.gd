@@ -26,19 +26,20 @@ func _ready() -> void:
 	_cards.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_cards)
 
-	_timer = UiStyle.label("", 54, Color.WHITE, 14)
+	_timer = UiStyle.label("", 50, UiStyle.CREAM, 12)
 	_timer.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	_timer.offset_top = 150
 	_timer.offset_bottom = 220
 	root.add_child(_timer)
 
-	_banner = UiStyle.label("", 150, Color.WHITE, 28)
+	_banner = UiStyle.label("", 150, UiStyle.CREAM, 24)
+	_banner.label_settings.font = UiStyle.title_font()
 	_banner.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_banner.pivot_offset = Vector2(960, 540)
 	_banner.modulate.a = 0.0
 	root.add_child(_banner)
 
-	var hint := UiStyle.label("Перевернулся на спину? Жми атаку, чтобы встать быстрее   •   Esc — меню", 24, Color(1, 1, 1, 0.85), 8)
+	var hint := UiStyle.label("Flipped on your back? Mash ATTACK to get up faster   ·   Esc — menu", 22, UiStyle.MUTED, 6)
 	hint.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	hint.offset_top = -56
 	hint.offset_bottom = -16
@@ -73,7 +74,7 @@ func show_banner(text: String, color: Color, long: bool = false) -> void:
 func set_timer(seconds: int) -> void:
 	_timer.text = "%d:%02d" % [floori(seconds / 60.0), seconds % 60]
 	var warn := seconds <= warning_seconds
-	_timer.label_settings.font_color = Color(1.0, 0.35, 0.3) if warn else Color.WHITE
+	_timer.label_settings.font_color = Color(0.95, 0.45, 0.38) if warn else UiStyle.CREAM
 	if warn and seconds > 0:
 		_timer.pivot_offset = _timer.size / 2.0
 		_timer.scale = Vector2(1.3, 1.3)
@@ -89,12 +90,17 @@ func _rebuild() -> void:
 	for pid: int in ids:
 		var info: Dictionary = GameManager.players[pid]
 		var panel := PanelContainer.new()
-		panel.add_theme_stylebox_override("panel", UiStyle.box(GameManager.player_color(pid).darkened(0.15)))
+		var card := UiStyle.panel()
+		card.border_width_top = 6
+		card.border_color = GameManager.player_color(pid)
+		card.content_margin_top = 12
+		card.content_margin_bottom = 12
+		panel.add_theme_stylebox_override("panel", card)
 		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var v := VBoxContainer.new()
 		v.add_theme_constant_override("separation", -2)
 		panel.add_child(v)
-		v.add_child(UiStyle.label("ИГРОК %d%s" % [pid, "  (ТЫ)" if pid == me else ""], 26))
-		v.add_child(UiStyle.label(BugCatalog.display_name(info["bug"]), 22, Color(1, 1, 1, 0.9), 6))
-		v.add_child(UiStyle.label("★ %d" % int(GameManager.scores.get(pid, 0)), 34, Color(1, 0.88, 0.3)))
+		v.add_child(UiStyle.label("PLAYER %d%s" % [pid, " · YOU" if pid == me else ""], 22, GameManager.player_color(pid)))
+		v.add_child(UiStyle.label(BugCatalog.display_name(info["bug"]), 20, UiStyle.MUTED))
+		v.add_child(UiStyle.label("★ %d" % int(GameManager.scores.get(pid, 0)), 32, UiStyle.ACCENT))
 		_cards.add_child(panel)
