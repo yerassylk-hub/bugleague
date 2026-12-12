@@ -12,7 +12,7 @@ signal parried(player_id: int)
 ## Во сколько раз отражённый удар сильнее пойманного.
 @export var parry_reflect_multiplier: float = 1.5
 ## На каком расстоянии (от края до края тел) ищется атакующий для ответного удара.
-@export var parry_reach: float = 120.0
+@export var parry_reach: float = 2.1
 ## Ширина сектора (в градусах), откуда должен прийти удар, чтобы найти атакующего.
 @export_range(10.0, 360.0) var parry_arc_deg: float = 180.0
 ## Сколько секунд после удачного парирования богомол неуязвим: таран бьёт
@@ -21,7 +21,8 @@ signal parried(player_id: int)
 
 var _parry_timer: float = 0.0
 var _immunity_timer: float = 0.0
-var _parry_flash: float = 0.0
+var _fx_guard: float = 0.0
+var _shield: MeshInstance3D
 
 
 func use_ability() -> void:
@@ -30,7 +31,6 @@ func use_ability() -> void:
 
 func _physics_process(delta: float) -> void:
 	super._physics_process(delta)
-	_parry_flash = maxf(_parry_flash - delta, 0.0)
 	_immunity_timer = maxf(_immunity_timer - delta, 0.0)
 	if is_flipped or is_out:
 		_parry_timer = 0.0
@@ -39,10 +39,11 @@ func _physics_process(delta: float) -> void:
 
 
 ## Во время парирования удар не толкает богомола, а возвращается атакующему.
-func push(direction: Vector2, force: float) -> void:
+func push(direction: Vector3, force: float) -> void:
 	if _immunity_timer > 0.0:
 		return
-	if not is_parrying() or direction == Vector2.ZERO:
+	direction.y = 0.0
+	if not is_parrying() or direction.length_squared() < 0.0001:
 		super.push(direction, force)
 		return
 	var attacker := _find_attacker(-direction)
@@ -58,7 +59,7 @@ func flip_over() -> void:
 	if not is_parrying():
 		super.flip_over()
 		return
-	var attacker := _find_attacker(Vector2.ZERO)
+	var attacker := _find_attacker(Vector3.ZERO)
 	_consume_parry()
 	if attacker != null:
 		attacker.flip_over()
@@ -69,18 +70,16 @@ func is_parrying() -> bool:
 
 
 ## Ближайший жук в радиусе парирования. from_dir — откуда пришёл удар (ноль = с любой стороны).
-func _find_attacker(from_dir: Vector2) -> BaseBug:
+func _find_attacker(from_dir: Vector3) -> BaseBug:
 	var best: BaseBug = null
 	var best_dist: float = INF
-	for node: Node in get_tree().get_nodes_in_group("bugs"):
-		var other := node as BaseBug
-		if other == null or other == self or other.is_out:
-			continue
+	for other in _other_bugs():
 		var to_other := other.global_position - global_position
+		to_other.y = 0.0
 		var dist := to_other.length()
 		if dist > body_radius + parry_reach + other.body_radius:
 			continue
-		if from_dir != Vector2.ZERO and absf(from_dir.angle_to(to_other)) > deg_to_rad(parry_arc_deg) * 0.5:
+		if from_dir != Vector3.ZERO and from_dir.angle_to(to_other) > deg_to_rad(parry_arc_deg) * 0.5:
 			continue
 		if dist < best_dist:
 			best = other
@@ -93,41 +92,87 @@ func _find_attacker(from_dir: Vector2) -> BaseBug:
 func _consume_parry() -> void:
 	_parry_timer = 0.0
 	_immunity_timer = parry_immunity
-	_parry_flash = 0.3
+	_fx.rpc("parried", Vector3.ZERO)
 	parried.emit(player_id)
 
 
-func _draw_extra(r: float) -> void:
-	var dark := Color(0.13, 0.1, 0.08)
-	var leg_color := shell_color.darkened(0.55)
-	var width := maxf(r * 0.18, 2.0)
-	var head := Vector2(r * 1.0, 0.0)
-	var parrying := is_parrying()
+# --- Моделька и анимации ---------------------------------------------------------
 
-	# Передние лапы-«косы»: в стойке скрещены перед головой, обычно сложены вдоль тела.
+func build_model(m: BugModel) -> void:
+	var green := Color(0.36, 0.78, 0.24)
+	var light := Color(0.62, 0.9, 0.36)
+	var dark := Color(0.22, 0.5, 0.18)
+	m.center_y = 0.5
+	m.part(BugModel.ball(0.3), green, Vector3(0, 0.0, -0.45), Vector3(0.95, 0.75, 1.7), Vector3(-8, 0, 0), null, 0.4)
+	m.part(BugModel.ball(0.3), light, Vector3(0, 0.15, -0.4), Vector3(0.8, 0.28, 1.6), Vector3(-8, 0, 0), null, 0.2)
+	m.part(BugModel.capsule(0.1, 0.62), green, Vector3(0, 0.22, 0.12), Vector3.ONE, Vector3(55, 0, 0), null, 0.4)
+	m.head.position = Vector3(0, 0.5, 0.36)
+	m.part(BugModel.ball(0.2), green, Vector3.ZERO, Vector3(1.5, 0.85, 0.9), Vector3.ZERO, m.head, 0.4)
+	m.part(BugModel.ball(0.07), dark, Vector3(0, -0.1, 0.15), Vector3.ONE, Vector3.ZERO, m.head)
+	m.add_eyes(Vector3(0, 0.05, 0.03), 0.44, 0.13)
+	m.add_antennae(Vector3(0, 0.14, 0.1), dark, 0.45, 0.06)
+	# Передние лапы-«косы».
+	for side: float in [-1.0, 1.0]:
+		var arm := Node3D.new()
+		arm.position = Vector3(side * 0.13, 0.32, 0.3)
+		m.body.add_child(arm)
+		m.part(BugModel.capsule(0.06, 0.4), light, Vector3(0, 0.1, 0.17), Vector3.ONE, Vector3(60, 0, 0), arm)
+		var blade := Node3D.new()
+		blade.position = Vector3(0, 0.2, 0.34)
+		blade.rotation_degrees.x = 160.0
+		arm.add_child(blade)
+		m.part(BugModel.capsule(0.05, 0.38), light, Vector3(0, 0.17, 0), Vector3.ONE, Vector3.ZERO, blade)
+		for j in 2:
+			m.part(BugModel.cone(0.025, 0.08), Color(1, 1, 0.85), Vector3(0, 0.1 + j * 0.12, -0.05), Vector3.ONE, Vector3(-90, 0, 0), blade, 0.5, 0.0, false)
+		m.parts["arm_%d" % int(side)] = arm
+	m.add_legs(2, dark, 0.45, 0.0, -0.4, -0.12, 0.12, 0.04)
+	# Щит стойки парирования (виден, пока окно открыто).
+	_shield = MeshInstance3D.new()
+	var t := TorusMesh.new()
+	t.inner_radius = 1.0
+	t.outer_radius = 1.08
+	_shield.mesh = t
+	_shield.scale = Vector3(1, 0.4, 1)
+	_shield.position = Vector3(0, 0.45, 0)
+	var sm := StandardMaterial3D.new()
+	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sm.albedo_color = Color(0.6, 1.0, 1.0, 0.7)
+	_shield.material_override = sm
+	_shield.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_shield.visible = false
+	m.add_child(_shield)
+
+
+func on_model_fx(m: BugModel, kind: String) -> void:
+	match kind:
+		"attack":
+			for side: int in [-1, 1]:
+				var arm: Node3D = m.parts["arm_%d" % side]
+				var tw := m.create_tween()
+				tw.tween_property(arm, "rotation:x", -1.0, 0.06)
+				tw.tween_property(arm, "rotation:x", 0.0, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		"ability":
+			_fx_guard = parry_window
+		"parried":
+			_fx_guard = 0.0
+			m.squash(Vector3(1.2, 0.8, 1.2))
+			Fx.ring(m.fx_root(), global_position, Color(1, 1, 0.6, 0.9), 3.0, 0.35)
+			Fx.burst(m.fx_root(), global_position + Vector3.UP * 0.6, Color(0.7, 1, 1), 14, 6.0, 0.4)
+			Fx.shake(m, 0.3)
+
+
+func animate_model(m: BugModel, delta: float) -> void:
+	_fx_guard = maxf(_fx_guard - delta, 0.0)
+	var guarding := _fx_guard > 0.0
+	_shield.visible = guarding
+	if guarding:
+		_shield.rotation.y += delta * 12.0
+		_shield.scale = Vector3.ONE * (1.0 + sin(Time.get_ticks_msec() * 0.04) * 0.05) * Vector3(1, 0.4, 1)
+	# Косы: в стойке скрещены перед собой, обычно сложены и чуть покачиваются.
 	for side: int in [-1, 1]:
-		var shoulder := head + Vector2(-r * 0.2, side * r * 0.35)
-		var elbow: Vector2
-		var claw: Vector2
-		if parrying:
-			elbow = head + Vector2(r * 0.7, side * r * 0.7)
-			claw = head + Vector2(r * 1.2, -side * r * 0.2)
-		else:
-			elbow = head + Vector2(r * 0.9, side * r * 0.55)
-			claw = head + Vector2(r * 0.5, side * r * 0.2)
-		draw_line(shoulder, elbow, leg_color, width)
-		draw_line(elbow, claw, leg_color, width)
-		draw_circle(claw, width * 0.6, dark)
-
-	# Усики.
-	for side: int in [-1, 1]:
-		var base := head + Vector2(r * 0.35, side * r * 0.12)
-		draw_line(base, base + Vector2(r * 0.6, side * r * 0.5), dark, maxf(r * 0.05, 1.0))
-
-	# Щит стойки и вспышка удачного парирования.
-	if parrying:
-		var alpha := 0.6 + 0.3 * sin(_anim_time * 40.0)
-		draw_arc(Vector2.ZERO, r * 1.8, -PI * 0.5, PI * 0.5, 24, Color(0.6, 1.0, 1.0, alpha), 5.0)
-	if _parry_flash > 0.0:
-		var t := _parry_flash / 0.3
-		draw_arc(Vector2.ZERO, r * (2.6 - t), 0.0, TAU, 32, Color(1.0, 1.0, 0.6, t), 6.0)
+		var arm: Node3D = m.parts["arm_%d" % side]
+		var target_y: float = -side * 0.5 if guarding else 0.0
+		arm.rotation.y = lerpf(arm.rotation.y, target_y, 1.0 - exp(-20.0 * delta))
+		if not guarding and absf(arm.rotation.x) < 0.05:
+			arm.rotation.z = sin(Time.get_ticks_msec() * 0.003 + side) * 0.08

@@ -1,8 +1,11 @@
 class_name BaseBug
-extends RigidBody2D
-## Общий класс всех жуков: движение, атака-толчок, переворот на спину, вылет.
-## Конкретный жук наследуется (extends BaseBug) и переопределяет use_ability().
-## Жук смотрит вдоль локальной оси +X.
+extends RigidBody3D
+## Общий класс жука: движение силами, удар импульсом, переворот на спину, оглушение, вылет.
+##
+## Физику считает только сервер (в игре на одном ПК — этот же компьютер).
+## В онлайне клиенты получают позицию и состояние через MultiplayerSynchronizer,
+## шлют серверу свой ввод, а анимации моделек проигрывают сами.
+## Жук стоит в плоскости XZ (Y — вверх), вид сверху. Вперёд — +Z модели (facing_yaw).
 
 signal knocked_out(player_id: int)
 signal flipped(player_id: int)
@@ -10,111 +13,156 @@ signal got_up(player_id: int)
 signal ability_used(player_id: int)
 
 const PLAYER_COLORS: Array[Color] = [
-	Color(0.35, 0.65, 1.0),  # игрок 1 — голубой
-	Color(1.0, 0.45, 0.4),   # игрок 2 — красный
-	Color(0.5, 0.9, 0.4),    # игрок 3 — зелёный
-	Color(1.0, 0.85, 0.3),   # игрок 4 — жёлтый
+	Color(1.0, 0.33, 0.3), Color(0.25, 0.6, 1.0), Color(0.35, 0.9, 0.35), Color(1.0, 0.78, 0.15),
 ]
 
-## Номер игрока 1–4, по нему читается ввод (действия pN_*).
 @export_range(1, 4) var player_id: int = 1
-@export var shell_color: Color = Color(0.85, 0.25, 0.2)
-## Радиус для отрисовки и дальности атаки. Сделайте равным радиусу CollisionShape2D.
-@export var body_radius: float = 32.0
+@export var body_radius: float = 0.6
 
 @export_group("Движение")
-@export var move_force: float = 3000.0
-@export var max_speed: float = 380.0
-@export var turn_speed: float = 12.0
+@export var move_force: float = 30.0
+@export var max_speed: float = 6.0
+@export var turn_speed: float = 14.0
 
 @export_group("Атака")
-## Базовый импульс удара (стоя на месте).
-@export var attack_impulse: float = 400.0
-## Какая доля собственного импульса жука (масса × скорость) добавляется к удару на бегу.
+## Базовый импульс удара.
+@export var attack_impulse: float = 7.0
+## Удар на бегу сильнее: добавляется эта доля собственного импульса жука.
 @export var momentum_transfer: float = 0.5
-@export var attack_range: float = 50.0
+## Дальность удара (от края до края тел).
+@export var attack_range: float = 0.9
 @export_range(10.0, 360.0) var attack_arc_deg: float = 110.0
 @export var attack_cooldown: float = 0.45
-## Отдача: доля удара, которая толкает самого атакующего назад.
+## Отдача при попадании (доля от импульса удара).
 @export var attack_recoil: float = 0.25
 
 @export_group("Переворот")
-## Насколько резко (импульс / масса, px/s) нужно толкнуть жука, чтобы он перевернулся.
-## Тяжёлый жук от того же удара получает меньше скорости, поэтому переворачивается реже.
-@export var flip_speed_threshold: float = 520.0
-## Время подъёма для жука массой reference_mass. Тяжёлые встают дольше.
+## Если импульс / масса больше этого — жук переворачивается на спину.
+@export var flip_speed_threshold: float = 9.0
+## Сколько лежит на спине при массе reference_mass. Тяжёлые лежат дольше.
 @export var get_up_time: float = 1.6
 @export var reference_mass: float = 1.0
-## На сколько секунд ускоряет подъём каждое нажатие атаки, пока жук на спине.
+## На сколько секунд быстрее встаёт за каждое нажатие атаки.
 @export var mash_bonus: float = 0.12
-## Затухание скорости на спине: панцирь скользит, жук беспомощен.
 @export var flipped_linear_damp: float = 1.0
 
 @export_group("Суперсила")
 @export var ability_cooldown: float = 4.0
 
+# Синхронизируются по сети:
 var is_flipped: bool = false
-var is_out: bool = false
+var facing_yaw: float = 0.0
+var sync_velocity: Vector3 = Vector3.ZERO
 
+var is_out: bool = false
+## Какой компьютер управляет жуком (в онлайне). 1 — хост.
+var peer_id: int = 1
+var controls_enabled: bool = true
+## Витрина в меню: без физики, ввода и сети.
+var showcase: bool = false
+var model: BugModel
+
+var _prev_attack: bool = false
+var _prev_ability: bool = false
 var _attack_timer: float = 0.0
 var _ability_timer: float = 0.0
 var _flip_timer: float = 0.0
-var _flip_duration: float = 1.0
+var _stun_timer: float = 0.0
 var _normal_linear_damp: float = 0.0
-var _anim_time: float = 0.0
-var _attack_flash: float = 0.0
-var _ko_scale: float = 1.0
+
+
+func _enter_tree() -> void:
+	if showcase or has_node("Sync"):
+		return
+	var sync := MultiplayerSynchronizer.new()
+	sync.name = "Sync"
+	var cfg := SceneReplicationConfig.new()
+	for prop: String in [":position", ":facing_yaw", ":is_flipped", ":sync_velocity"]:
+		var path := NodePath(prop)
+		cfg.add_property(path)
+		cfg.property_set_spawn(path, true)
+		cfg.property_set_replication_mode(path, SceneReplicationConfig.REPLICATION_MODE_ALWAYS)
+	sync.replication_config = cfg
+	add_child(sync)
 
 
 func _ready() -> void:
-	add_to_group("bugs")
+	gravity_scale = 0.0
+	axis_lock_linear_y = true
+	axis_lock_angular_x = true
+	axis_lock_angular_y = true
+	axis_lock_angular_z = true
 	_normal_linear_damp = linear_damp
+	model = BugModel.new()
+	model.bug = self
+	add_child(model)
+	build_model(model)
+	model.finish()
+	if showcase or not multiplayer.is_server():
+		freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+		freeze = true
+	if not showcase:
+		add_to_group("bugs")
+		model.play("spawn")
 
 
 func _physics_process(delta: float) -> void:
+	if showcase:
+		return
+	if not multiplayer.is_server():
+		return  # клиент: ввод отправляет GameManager, позицию присылает сервер
+
+	sync_velocity = linear_velocity
 	_attack_timer = maxf(_attack_timer - delta, 0.0)
 	_ability_timer = maxf(_ability_timer - delta, 0.0)
-	_attack_flash = maxf(_attack_flash - delta, 0.0)
+	_stun_timer = maxf(_stun_timer - delta, 0.0)
 	if is_out:
 		return
 
+	var inp := _gather_input()
+	var dir: Vector2 = inp["dir"]
+	var attack: bool = inp["attack"]
+	var ability: bool = inp["ability"]
+	var attack_pressed := attack and not _prev_attack
+	var ability_pressed := ability and not _prev_ability
+	_prev_attack = attack
+	_prev_ability = ability
+
 	if is_flipped:
 		_flip_timer -= delta
-		if Input.is_action_just_pressed(_act("attack")) or Input.is_action_just_pressed(_act("ability")):
+		if attack_pressed or ability_pressed:
 			_flip_timer -= mash_bonus
 		if _flip_timer <= 0.0:
 			_get_up()
 		return
+	if _stun_timer > 0.0:
+		return
 
-	var dir := Input.get_vector(_act("left"), _act("right"), _act("up"), _act("down"))
 	if dir != Vector2.ZERO:
+		var d3 := Vector3(dir.x, 0.0, dir.y)
 		# Ограничиваем только разгон своими силами; от ударов жук может лететь быстрее.
-		if linear_velocity.dot(dir.normalized()) < max_speed:
-			apply_central_force(dir * move_force)
-		angular_velocity = angle_difference(rotation, dir.angle()) * turn_speed
-	else:
-		angular_velocity = 0.0
+		if linear_velocity.dot(d3.normalized()) < max_speed:
+			apply_central_force(d3 * move_force)
+		facing_yaw = lerp_angle(facing_yaw, atan2(d3.x, d3.z), 1.0 - exp(-turn_speed * delta))
 
-	if Input.is_action_just_pressed(_act("attack")):
+	if attack_pressed:
 		_try_attack()
-	if Input.is_action_just_pressed(_act("ability")) and _ability_timer <= 0.0:
+	if ability_pressed and _ability_timer <= 0.0:
 		_ability_timer = ability_cooldown
+		_fx.rpc("ability", Vector3.ZERO)
 		use_ability()
 		ability_used.emit(player_id)
 
 
-func _process(delta: float) -> void:
-	_anim_time += delta
-	queue_redraw()
-
-
 # --- Контракт ---------------------------------------------------------------
 
-## Получить толчок. force — импульс; сильный толчок переворачивает жука.
-func push(direction: Vector2, force: float) -> void:
-	if is_out or direction == Vector2.ZERO:
+## Получить толчок. force — импульс; сильный толчок переворачивает жука. Только на сервере.
+func push(direction: Vector3, force: float) -> void:
+	direction.y = 0.0
+	if is_out or direction.length_squared() < 0.0001:
 		return
 	apply_central_impulse(direction.normalized() * force)
+	_fx.rpc("hit", direction)
 	if not is_flipped and force / mass >= flip_speed_threshold:
 		flip_over()
 
@@ -124,57 +172,106 @@ func flip_over() -> void:
 	if is_flipped or is_out:
 		return
 	is_flipped = true
-	_flip_duration = get_up_time * mass / reference_mass
-	_flip_timer = _flip_duration
+	_flip_timer = get_up_time * mass / reference_mass
 	linear_damp = flipped_linear_damp
-	angular_velocity = randf_range(-8.0, 8.0)  # крутится на панцире
 	flipped.emit(player_id)
 
 
-## Суперсила. Переопределяется в каждом жуке.
+## Оглушить: несколько секунд жук не слушается управления.
+func stun(time: float) -> void:
+	if is_out:
+		return
+	_stun_timer = maxf(_stun_timer, time)
+	_fx.rpc("stun", Vector3(time, 0, 0))
+
+
+## Суперсила (логика на сервере). Переопределяется в каждом жуке.
 func use_ability() -> void:
 	pass
 
 
-## Жук вылетел за арену: улетает со звёздочками и исчезает. Вызывает арена.
+## Жук вылетел за арену: плюх в воду и улетает со звёздочками. Вызывает арена (на сервере).
 func knock_out() -> void:
-	if is_out:
+	if is_out or is_queued_for_deletion() or model == null or not model.is_inside_tree():
 		return
 	is_out = true
 	is_flipped = false
+	_fx.rpc("ko", linear_velocity)
+	set_deferred("freeze", true)
 	set_deferred("collision_layer", 0)
 	set_deferred("collision_mask", 0)
-	linear_damp = 0.0
-	angular_velocity = 14.0
 	knocked_out.emit(player_id)
-	var tween := create_tween()
-	tween.tween_property(self, "_ko_scale", 0.0, 1.0).set_ease(Tween.EASE_IN)
-	tween.tween_callback(queue_free)
+	get_tree().create_timer(1.5).timeout.connect(queue_free)
 
 
-# --- Помощники для наследников ---------------------------------------------
+# --- Для моделек (переопределяются в жуках) ---------------------------------
 
-## Куда смотрит жук (единичный вектор).
-func get_facing() -> Vector2:
-	return Vector2.RIGHT.rotated(rotation)
+## Собрать 3D-модельку из фигур (см. BugModel.part, add_eyes, add_legs...).
+func build_model(_m: BugModel) -> void:
+	pass
+
+
+## Каждый кадр, на всех компьютерах: свои анимации (крылья, свечение...).
+func animate_model(_m: BugModel, _delta: float) -> void:
+	pass
+
+
+## Разовое событие на всех компьютерах: "attack", "hit", "ability", "stun", "ko", "land"...
+func on_model_fx(_m: BugModel, _kind: String) -> void:
+	pass
+
+
+# --- Помощники ----------------------------------------------------------------
+
+func player_color() -> Color:
+	return PLAYER_COLORS[(player_id - 1) % PLAYER_COLORS.size()]
+
+
+func get_visual_velocity() -> Vector3:
+	return Vector3.ZERO if showcase else sync_velocity
+
+
+## Куда смотрит жук (единичный вектор в плоскости XZ).
+func get_facing() -> Vector3:
+	return Vector3(sin(facing_yaw), 0.0, cos(facing_yaw))
 
 
 ## Толкнуть всех жуков в секторе перед собой. Возвращает задетых жуков.
 func hit_bugs_in_front(reach: float, arc_deg: float, impulse: float) -> Array[BaseBug]:
 	var hit: Array[BaseBug] = []
 	var facing := get_facing()
-	for node: Node in get_tree().get_nodes_in_group("bugs"):
-		var other := node as BaseBug
-		if other == null or other == self or other.is_out:
-			continue
+	for other in _other_bugs():
 		var to_other := other.global_position - global_position
+		to_other.y = 0.0
 		if to_other.length() > body_radius + reach + other.body_radius:
 			continue
-		if absf(facing.angle_to(to_other)) > deg_to_rad(arc_deg) * 0.5:
+		if facing.angle_to(to_other) > deg_to_rad(arc_deg) * 0.5:
 			continue
 		other.push(to_other, impulse)
 		hit.append(other)
 	return hit
+
+
+## Толкнуть всех жуков вокруг (от себя). Возвращает задетых.
+func hit_bugs_in_radius(radius: float, impulse: float) -> Array[BaseBug]:
+	var hit: Array[BaseBug] = []
+	for other in _other_bugs():
+		var to_other := other.global_position - global_position
+		to_other.y = 0.0
+		if to_other.length() > radius + other.body_radius:
+			continue
+		other.push(to_other if to_other.length() > 0.01 else get_facing(), impulse)
+		hit.append(other)
+	return hit
+
+
+func _other_bugs() -> Array[BaseBug]:
+	var result: Array[BaseBug] = []
+	for node: Node in get_tree().get_nodes_in_group("bugs"):
+		var other := node as BaseBug
+		if other != null and other != self and not other.is_out:
+			result.append(other)
+	return result
 
 
 # --- Внутреннее -------------------------------------------------------------
@@ -183,13 +280,49 @@ func _act(action: String) -> String:
 	return "p%d_%s" % [player_id, action]
 
 
+func _gather_input() -> Dictionary:
+	var none := {"dir": Vector2.ZERO, "attack": false, "ability": false}
+	if not controls_enabled:
+		return none
+	if GameManager.demo_mode:
+		return _demo_input()
+	if GameManager.online:
+		if peer_id == multiplayer.get_unique_id():
+			return GameManager.read_local_input()
+		return GameManager.remote_input(peer_id)
+	return {
+		"dir": Input.get_vector(_act("left"), _act("right"), _act("up"), _act("down")),
+		"attack": Input.is_action_pressed(_act("attack")),
+		"ability": Input.is_action_pressed(_act("ability")),
+	}
+
+
+## Демо-режим (--demo): жуки сами бегут к ближайшему сопернику и дерутся.
+func _demo_input() -> Dictionary:
+	var target: BaseBug = null
+	var best := INF
+	for other in _other_bugs():
+		var d := global_position.distance_to(other.global_position)
+		if d < best:
+			best = d
+			target = other
+	if target == null:
+		return {"dir": Vector2.ZERO, "attack": false, "ability": false}
+	var to := target.global_position - global_position
+	var t := Time.get_ticks_msec() / 1000.0 + player_id * 0.37
+	return {
+		"dir": Vector2(to.x, to.z).normalized(),
+		"attack": best < 2.2 and fmod(t, 0.5) < 0.1,
+		"ability": fmod(t, 3.0) < 0.05,
+	}
+
+
 func _try_attack() -> void:
 	if _attack_timer > 0.0:
 		return
 	_attack_timer = attack_cooldown
-	_attack_flash = 0.12
+	_fx.rpc("attack", Vector3.ZERO)
 	var facing := get_facing()
-	# Удар на бегу сильнее: добавляется часть собственного импульса жука.
 	var run_bonus := maxf(linear_velocity.dot(facing), 0.0) * mass * momentum_transfer
 	var impulse := attack_impulse + run_bonus
 	var hit := hit_bugs_in_front(attack_range, attack_arc_deg, impulse)
@@ -203,84 +336,8 @@ func _get_up() -> void:
 	got_up.emit(player_id)
 
 
-# --- Временная графика (заменим спрайтами) ---------------------------------
-
-func _draw() -> void:
-	var r := body_radius * _ko_scale
-	if r < 0.5:
-		return
-	var team := PLAYER_COLORS[clampi(player_id - 1, 0, 3)]
-	var dark := Color(0.13, 0.1, 0.08)
-
-	# Кольцо игрока под жуком.
-	draw_arc(Vector2.ZERO, r * 1.45, 0.0, TAU, 40, Color(team, 0.8), 4.0)
-
-	# Лапки: шевелятся при ходьбе, дрыгаются на спине.
-	var moving := linear_velocity.length() > 20.0 or is_flipped
-	var wiggle_speed := 30.0 if is_flipped else 18.0
-	for side: int in [-1, 1]:
-		for i: int in 3:
-			var x := (-0.55 + 0.55 * i) * r
-			var w := sin(_anim_time * wiggle_speed + i * 2.0 + side) * r * 0.18 if moving else 0.0
-			draw_line(Vector2(x, side * r * 0.5), Vector2(x + w, side * r * 1.2), dark, maxf(r * 0.12, 1.0))
-
-	# Панцирь (эллипс), на спине — светлое брюшко.
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.15, 0.85))
-	if is_flipped:
-		draw_circle(Vector2.ZERO, r, shell_color.lightened(0.45))
-		draw_circle(Vector2.ZERO, r * 0.6, shell_color.lightened(0.6))
-	else:
-		draw_circle(Vector2.ZERO, r, shell_color)
-		draw_circle(Vector2(-r * 0.25, -r * 0.35), r * 0.3, Color(1, 1, 1, 0.25))  # блик
-	draw_set_transform(Vector2.ZERO)
-	if not is_flipped:
-		draw_line(Vector2(-r * 1.1, 0), Vector2(r * 0.4, 0), shell_color.darkened(0.4), maxf(r * 0.08, 1.0))
-
-	# Голова и большие глаза.
-	var head := Vector2(r * 1.0, 0)
-	draw_circle(head, r * 0.45, dark)
-	for side: int in [-1, 1]:
-		var eye := head + Vector2(r * 0.12, side * r * 0.24)
-		draw_circle(eye, r * 0.2, Color.WHITE)
-		if is_flipped:
-			draw_line(eye - Vector2(r * 0.1, r * 0.1), eye + Vector2(r * 0.1, r * 0.1), dark, 2.0)
-			draw_line(eye - Vector2(r * 0.1, -r * 0.1), eye + Vector2(r * 0.1, -r * 0.1), dark, 2.0)
-		else:
-			draw_circle(eye + Vector2(r * 0.06, 0), r * 0.1, Color.BLACK)
-
-	_draw_extra(r)
-
-	# Вспышка удара.
-	if _attack_flash > 0.0:
-		var reach := body_radius + attack_range
-		var half := deg_to_rad(attack_arc_deg) * 0.5
-		draw_arc(Vector2.ZERO, reach, -half, half, 16, Color(1, 1, 1, _attack_flash / 0.12), 6.0)
-
-	# На спине: полоска «встаю» и кружащиеся звёздочки.
-	if is_flipped:
-		var progress := 1.0 - clampf(_flip_timer / _flip_duration, 0.0, 1.0)
-		draw_arc(Vector2.ZERO, r * 1.45, -PI / 2.0, -PI / 2.0 + TAU * progress, 40, Color.WHITE, 6.0)
-		_draw_stars(r * 0.9, 3)
-
-	if is_out:
-		_draw_stars(r * 1.6, 5)
-
-
-## Наследник может дорисовать своё (рог, крылья...) поверх тела. r — текущий радиус.
-func _draw_extra(_r: float) -> void:
-	pass
-
-
-func _draw_stars(radius: float, count: int) -> void:
-	for i: int in count:
-		var a := _anim_time * 4.0 + TAU * i / count
-		_draw_star(Vector2(cos(a), sin(a)) * radius, radius * 0.22, Color(1.0, 0.9, 0.3))
-
-
-func _draw_star(center: Vector2, size: float, color: Color) -> void:
-	var pts := PackedVector2Array()
-	for k: int in 10:
-		var rr := size if k % 2 == 0 else size * 0.45
-		var a := -PI / 2.0 + PI * k / 5.0
-		pts.append(center + Vector2(cos(a), sin(a)) * rr)
-	draw_colored_polygon(pts, color)
+## Сервер → все: проиграть анимацию события.
+@rpc("authority", "call_local", "reliable")
+func _fx(kind: String, v: Vector3) -> void:
+	if model != null:
+		model.play(kind, v)

@@ -1,0 +1,31 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://bugs/ant/ant.gd" id="1_bug"]
+
+[sub_resource type="PhysicsMaterial" id="PhysicsMaterial_shell"]
+friction = 0.2
+bounce = 0.35
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_body"]
+radius = 0.45
+
+[node name="Ant" type="RigidBody3D"]
+axis_lock_linear_y = true
+axis_lock_angular_x = true
+axis_lock_angular_y = true
+axis_lock_angular_z = true
+mass = 0.6
+physics_material_override = SubResource("PhysicsMaterial_shell")
+gravity_scale = 0.0
+linear_damp = 4.0
+script = ExtResource("1_bug")
+body_radius = 0.45
+move_force = 26.0
+max_speed = 8.0
+turn_speed = 18.0
+attack_impulse = 6.0
+attack_cooldown = 0.35
+ability_cooldown = 3.5
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+shape = SubResource("SphereShape3D_body")
