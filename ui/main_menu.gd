@@ -193,7 +193,9 @@ func _refresh() -> void:
 	for b in _mode_arrows:
 		b.visible = can_mode
 	if _state == "local":
-		_set_status("%s — %s\nP1: WASD · Space · L-Shift      P2: Arrows · Enter · R-Shift" % [GameManager.mode_title(), GameManager.mode_hint()])
+		var keys := "Touch: left thumb moves, right buttons HIT and SUPER" if TouchControls.enabled \
+			else "P1: WASD · Space · L-Shift      P2: Arrows · Enter · R-Shift"
+		_set_status("%s — %s\n%s" % [GameManager.mode_title(), GameManager.mode_hint(), keys])
 	_start_btn.visible = _state == "local" or (GameManager.online and multiplayer.is_server())
 	if _state == "lobby":
 		if GameManager.is_relay() and multiplayer.is_server():
@@ -477,12 +479,15 @@ func _build_ui() -> void:
 	lan_btn.tooltip_text = "Host by IP: for the same Wi‑Fi (friends type your IP in the code box)"
 	lan_btn.pressed.connect(_on_host)
 	_home_bar.add_child(lan_btn)
+	# В браузере нет прямых соединений по IP: только комнаты по коду.
+	lan_btn.visible = not OS.has_feature("web")
 	var help_btn := UiStyle.button("HOW TO PLAY", UiStyle.STONE, 24)
 	help_btn.pressed.connect(func() -> void: HowToPlay.open(self))
 	_home_bar.add_child(help_btn)
 	var quit_btn := UiStyle.button("QUIT", UiStyle.STONE, 24)
 	quit_btn.pressed.connect(func() -> void: get_tree().quit())
 	_home_bar.add_child(quit_btn)
+	quit_btn.visible = not OS.has_feature("web")
 
 	# Нижняя панель выбора жуков.
 	_setup_bar = _bottom_bar(root)
