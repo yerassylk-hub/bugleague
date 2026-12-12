@@ -3,7 +3,7 @@ extends ArenaBase
 ## между лепестками — щели: туда легко выбить соперника. Цветок мягко покачивается на ветру.
 
 @export var petal_count: int = 8
-@export var center_radius: float = 2.3
+@export var center_radius: float = 2.8
 @export var petal_length: float = 6.0
 @export var petal_width: float = 2.6
 ## Где начинается лепесток (от центра цветка).

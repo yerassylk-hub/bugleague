@@ -16,6 +16,12 @@ func _init() -> void:
 	floor_radius = 7.7
 
 
+## Пол — настоящая форма листа (с кончиком), а не круг: жук на кончике не должен «тонуть».
+func is_on_floor(pos: Vector3) -> bool:
+	var p := Vector2(pos.x, pos.z) / maxf(shrink, 0.01)
+	return p.length() <= LeafMesh.radius_at(leaf_radius, atan2(p.x, -p.y)) - 0.3
+
+
 func animate_world(delta: float) -> void:
 	for f in _floaters:
 		f.position.y = -0.3 + sin(_t * 1.2 + float(f.get_meta("phase"))) * 0.06
@@ -70,6 +76,9 @@ func build_world() -> void:
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 40.0
 	add_vignette()
+	# Зона вылета шире листа вместе с кончиком: вылет решает is_on_floor().
+	var bounds_shape := (bounds.get_node("CollisionShape3D") as CollisionShape3D).shape as CylinderShape3D
+	bounds_shape.radius = leaf_radius + LeafMesh.TIP + 0.6
 
 	# Вода.
 	var water := MeshInstance3D.new()

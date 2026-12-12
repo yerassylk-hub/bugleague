@@ -275,6 +275,14 @@ func _end_round(winner: int, timed_out: bool) -> void:
 	GameManager.add_win(winner)
 	_round_over.rpc(winner, timed_out)
 	await get_tree().create_timer(restart_delay).timeout
+	if not is_inside_tree():
+		return
+	# Сначала убираем жуков и даём сети разослать их удаление, потом грузим новую арену.
+	# Иначе удаление приходит клиентам уже после смены сцены (ошибка on_despawn_receive).
+	for c in bugs_root.get_children():
+		c.queue_free()
+	await get_tree().process_frame
+	await get_tree().process_frame
 	if is_inside_tree():
 		GameManager.next_round()
 
@@ -380,6 +388,15 @@ func _update_mode_visuals(delta: float) -> void:
 			shrink = target if multiplayer.is_server() else lerpf(shrink, target, 1.0 - exp(-3.0 * delta))
 			if floor_node != null:
 				floor_node.scale = Vector3(shrink, 1.0, shrink)
+			# Препятствия (капли, камешки) съезжают к центру вместе с полом, а не висят над пустотой.
+			for c in get_children():
+				var obstacle := c as StaticBody3D
+				if obstacle == null:
+					continue
+				if not obstacle.has_meta("base_pos"):
+					obstacle.set_meta("base_pos", obstacle.position)
+				var bp: Vector3 = obstacle.get_meta("base_pos")
+				obstacle.position = Vector3(bp.x * shrink, bp.y, bp.z * shrink)
 			if _shrink_ring != null:
 				var s := floor_radius * shrink
 				_shrink_ring.scale = Vector3(s, 0.3 / maxf(s, 0.01), s)
