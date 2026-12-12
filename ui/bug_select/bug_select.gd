@@ -8,7 +8,6 @@ extends Control
 const MENU_SCENE: String = "res://ui/main_menu.tscn"
 const BG_SHADER: Shader = preload("res://ui/bug_select/select_bg.gdshader")
 const AXES: Array[String] = ["WEIGHT", "SPEED", "POWER", "STABILITY", "REACH"]
-const MENU_SCRIPT_PATH: String = "res://ui/main_menu.gd"
 
 ## Через сколько секунд после выбора всех игроков начинается бой.
 @export var start_delay: float = 1.1
@@ -149,12 +148,10 @@ func _on_card_clicked(index: int) -> void:
 # --- Данные ------------------------------------------------------------------------
 
 func _load_roles() -> Dictionary:
-	var script: Script = load(MENU_SCRIPT_PATH)
-	if script != null:
-		var consts := script.get_script_constant_map()
-		if consts.has("ROLES"):
-			return consts["ROLES"]
-	return {}
+	var roles := {}
+	for id: String in BugCatalog.IDS:
+		roles[id] = BugCatalog.role(id)
+	return roles
 
 
 ## Считываем настоящие параметры из сцен жуков, чтобы диаграмма всегда совпадала с балансом.
@@ -416,7 +413,9 @@ func _build_ui() -> void:
 func _make_card(index: int) -> Control:
 	var bug_id: String = BugCatalog.IDS[index]
 	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(250, 220)
+	# Ширина карточки подстраивается, чтобы все жуки влезли в один ряд.
+	var n := BugCatalog.IDS.size()
+	card.custom_minimum_size = Vector2(minf(250.0, (1800.0 - 22.0 * (n - 1)) / n), 220)
 	card.mouse_filter = Control.MOUSE_FILTER_STOP
 	card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	card.gui_input.connect(func(e: InputEvent) -> void:

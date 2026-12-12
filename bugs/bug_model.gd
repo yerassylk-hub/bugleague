@@ -394,6 +394,8 @@ func play(kind: String, v: Vector3 = Vector3.ZERO) -> void:
 			_anim_spawn()
 		"victory":
 			_anim_victory()
+		"tossed":
+			hop_to(1.4, 0.18, 0.32)
 		"stun":
 			_dizzy_time = v.x
 			_squash = Vector3(1.25, 0.75, 1.25)

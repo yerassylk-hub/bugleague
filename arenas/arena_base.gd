@@ -139,7 +139,7 @@ func _physics_process(delta: float) -> void:
 
 ## Тряска камеры (вызывается эффектами через группу «arena»).
 func shake(amount: float) -> void:
-	_shake = maxf(_shake, amount)
+	_shake = maxf(_shake, amount * Settings.screen_shake)
 
 
 # --- Раунды (только на хосте) ------------------------------------------------------
@@ -274,7 +274,7 @@ func _end_round(winner: int, timed_out: bool) -> void:
 	_set_controls(false)
 	GameManager.add_win(winner)
 	_round_over.rpc(winner, timed_out)
-	await get_tree().create_timer(restart_delay).timeout
+	await get_tree().create_timer(restart_delay + (1.5 if GameManager.is_match_over() else 0.0)).timeout
 	if is_inside_tree():
 		GameManager.next_round()
 
@@ -299,7 +299,13 @@ func _round_over(winner: int, timed_out: bool) -> void:
 	var who := "PLAYER %d" % winner
 	if GameManager.online and winner == GameManager.my_player_id():
 		who = "YOU"
-	hud.show_banner("%s\nWIN%s!" % [who, "" if who == "YOU" else "S"], GameManager.player_color(winner), true)
+	var s := "" if who == "YOU" else "S"
+	if GameManager.match_winner() == winner:
+		hud.show_banner("%s\nWIN%s THE MATCH!" % [who, s], GameManager.player_color(winner), true)
+	elif int(GameManager.scores.get(winner, 0)) == GameManager.wins_to_win - 1:
+		hud.show_banner("%s\nWIN%s!  MATCH POINT" % [who, s], GameManager.player_color(winner), true)
+	else:
+		hud.show_banner("%s\nWIN%s!" % [who, s], GameManager.player_color(winner), true)
 	var b := bugs_root.get_node_or_null("Bug%d" % winner) as BaseBug
 	if b != null:
 		b.model.play("victory")

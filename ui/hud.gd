@@ -214,7 +214,7 @@ func _rebuild() -> void:
 		bug.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		names.add_child(bug)
 
-		var score := UiStyle.pill(Color(UiStyle.ACCENT, 0.95), "★ %d" % int(GameManager.scores.get(pid, 0)), 22)
+		var score := UiStyle.pill(Color(UiStyle.ACCENT, 0.95), "★ %d/%d" % [int(GameManager.scores.get(pid, 0)), GameManager.wins_to_win], 22)
 		score.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		h.add_child(score)
 
