@@ -1,78 +1,317 @@
 extends Node
-## Autoload «GameManager»: кто в раунде, кто выбыл, счёт, таймер раунда.
-## Остальные системы общаются с ним через сигналы.
+## Autoload «GameManager»: кто играет и каким жуком, режим (один ПК / онлайн), счёт, смена сцен.
+##
+## Онлайн: один компьютер создаёт игру (хост = сервер, считает всю физику),
+## остальные подключаются к нему по IP (порт 7777). Раундами управляет арена на хосте.
 
-signal round_started(player_ids: Array[int])
-signal player_knocked_out(player_id: int)
-## winner_id = 0 означает ничью (вылетели одновременно или вышло время).
-signal round_won(winner_id: int)
-## Оставшееся время раунда в целых секундах (округление вверх). Шлётся при старте и раз в секунду.
-signal round_time_changed(seconds_left: int)
-## Время вышло, а на арене осталось больше одного жука. Сразу за ним приходит round_won(0).
-signal round_timed_out()
+signal lobby_changed
+signal network_error(message: String)
+signal scores_changed
+## Игрок отключился во время игры.
+signal peer_left(player_id: int)
 
-## Длительность раунда в секундах (по дизайну 60–90).
-@export var round_duration: float = 75.0
-## Через сколько секунд после победы перезапускается раунд.
-@export var restart_delay: float = 3.0
+const PORT: int = 7777
+const MAX_PLAYERS: int = 4
+const MENU_SCENE: String = "res://ui/main_menu.tscn"
+const ARENA_SCENE: String = "res://arenas/leaf_pond/leaf_pond.tscn"
 
-var alive_players: Array[int] = []
-var scores: Dictionary = {}  # player_id -> количество побед
-var round_over: bool = false
-## Сколько секунд осталось до конца раунда.
-var time_left: float = 0.0
+var online: bool = false
+var in_game: bool = false
+## Жуки дерутся сами (запуск с аргументом --demo).
+var demo_mode: bool = false
+## player_id (1–4) -> {"peer": id компьютера, "bug": id жука из BugCatalog}
+var players: Dictionary = {}
+## player_id -> количество побед
+var scores: Dictionary = {}
+var last_error: String = ""
 
-var _round_active: bool = false
-var _last_whole_second: int = -1
-
-
-func start_round(player_ids: Array[int]) -> void:
-	alive_players = player_ids.duplicate()
-	round_over = false
-	_round_active = true
-	time_left = round_duration
-	_last_whole_second = ceili(time_left)
-	for id: int in player_ids:
-		if not scores.has(id):
-			scores[id] = 0
-	round_started.emit(player_ids)
-	round_time_changed.emit(_last_whole_second)
+var _ready_peers: Array[int] = []
+## На хосте: последний ввод каждого клиента (peer -> {dir, attack, ability}).
+var _remote_inputs: Dictionary = {}
+var _autostart_at: int = 0
 
 
-func report_knockout(player_id: int) -> void:
-	if round_over or not alive_players.has(player_id):
+func _ready() -> void:
+	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
+	multiplayer.connected_to_server.connect(_on_connected)
+	multiplayer.connection_failed.connect(_on_failed.bind("Не удалось подключиться. Проверь IP и что друг нажал «Создать онлайн-игру»."))
+	multiplayer.server_disconnected.connect(_on_failed.bind("Хост вышел из игры."))
+	_handle_cmdline.call_deferred()
+
+
+# --- Игра на одном компьютере ---------------------------------------------------
+
+func setup_local(count: int) -> void:
+	leave_game()
+	set_local_count(count)
+
+
+func set_local_count(count: int) -> void:
+	for pid in range(1, MAX_PLAYERS + 1):
+		if pid <= count and not players.has(pid):
+			players[pid] = {"peer": 1, "bug": BugCatalog.IDS[(pid - 1) % BugCatalog.IDS.size()]}
+		elif pid > count:
+			players.erase(pid)
+	lobby_changed.emit()
+
+
+# --- Онлайн ---------------------------------------------------------------------
+
+func host_game() -> Error:
+	leave_game()
+	var peer := ENetMultiplayerPeer.new()
+	var err := peer.create_server(PORT, MAX_PLAYERS - 1)
+	if err != OK:
+		return err
+	multiplayer.multiplayer_peer = peer
+	online = true
+	players[1] = {"peer": 1, "bug": BugCatalog.IDS[0]}
+	lobby_changed.emit()
+	return OK
+
+
+func join_game(address: String) -> Error:
+	leave_game()
+	var peer := ENetMultiplayerPeer.new()
+	var err := peer.create_client(address, PORT)
+	if err != OK:
+		return err
+	multiplayer.multiplayer_peer = peer
+	online = true
+	lobby_changed.emit()
+	return OK
+
+
+## Закрыть соединение и забыть игроков.
+func leave_game() -> void:
+	var old := multiplayer.multiplayer_peer
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	if old != null and not (old is OfflineMultiplayerPeer):
+		old.close()
+	online = false
+	in_game = false
+	players.clear()
+	scores.clear()
+	_ready_peers.clear()
+	_remote_inputs.clear()
+
+
+func leave_to_menu() -> void:
+	leave_game()
+	get_tree().change_scene_to_file(MENU_SCENE)
+
+
+## Какого игрока я контролирую в онлайне (0 — пока никакого).
+func my_player_id() -> int:
+	var me := multiplayer.get_unique_id()
+	for pid: int in players:
+		if int(players[pid]["peer"]) == me:
+			return pid
+	return 0
+
+
+func is_host() -> bool:
+	return not online or multiplayer.is_server()
+
+
+func set_bug(pid: int, bug_id: String) -> void:
+	if online and not multiplayer.is_server():
+		_request_bug.rpc_id(1, bug_id)
 		return
-	alive_players.erase(player_id)
-	player_knocked_out.emit(player_id)
-	if alive_players.size() <= 1:
-		_finish_round()
+	if players.has(pid):
+		players[pid]["bug"] = bug_id
+		_broadcast_lobby()
 
 
-func _process(delta: float) -> void:
-	if not _round_active or round_over:
+func player_color(pid: int) -> Color:
+	return BaseBug.PLAYER_COLORS[(pid - 1) % BaseBug.PLAYER_COLORS.size()]
+
+
+## Ввод этого компьютера в онлайне: подходят и WASD, и стрелки, и геймпад.
+func read_local_input() -> Dictionary:
+	var dir := Vector2.ZERO
+	var attack := false
+	var ability := false
+	for n in [1, 2, 3]:
+		dir += Input.get_vector("p%d_left" % n, "p%d_right" % n, "p%d_up" % n, "p%d_down" % n)
+		attack = attack or Input.is_action_pressed("p%d_attack" % n)
+		ability = ability or Input.is_action_pressed("p%d_ability" % n)
+	return {"dir": dir.limit_length(1.0), "attack": attack, "ability": ability}
+
+
+## Клиент каждый физический кадр шлёт хосту свой ввод.
+func _physics_process(_delta: float) -> void:
+	if online and in_game and not multiplayer.is_server() and my_player_id() > 0:
+		var inp := read_local_input()
+		_submit_input.rpc_id(1, inp["dir"], inp["attack"], inp["ability"])
+
+
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func _submit_input(dir: Vector2, attack: bool, ability: bool) -> void:
+	if multiplayer.is_server():
+		_remote_inputs[multiplayer.get_remote_sender_id()] = {"dir": dir.limit_length(1.0), "attack": attack, "ability": ability}
+
+
+## На хосте: ввод игрока с компьютера peer.
+func remote_input(peer: int) -> Dictionary:
+	return _remote_inputs.get(peer, {"dir": Vector2.ZERO, "attack": false, "ability": false})
+
+
+func _broadcast_lobby() -> void:
+	lobby_changed.emit()
+	if online:
+		_sync_lobby.rpc(players)
+
+
+func _on_connected() -> void:
+	_request_join.rpc_id(1)
+
+
+func _on_peer_disconnected(id: int) -> void:
+	_ready_peers.erase(id)
+	if not multiplayer.is_server():
 		return
-	time_left = maxf(time_left - delta, 0.0)
-	var whole := ceili(time_left)
-	if whole != _last_whole_second:
-		_last_whole_second = whole
-		round_time_changed.emit(whole)
-	if time_left <= 0.0:
-		_on_time_out()
+	for pid: int in players.keys():
+		if int(players[pid]["peer"]) == id:
+			players.erase(pid)
+			peer_left.emit(pid)
+	_broadcast_lobby()
 
 
-func _on_time_out() -> void:
-	if alive_players.size() > 1:
-		round_timed_out.emit()
-		alive_players.clear()  # ничья: очки никому
-	_finish_round()
+func _on_failed(message: String) -> void:
+	last_error = message
+	leave_game()
+	network_error.emit(message)
+	var scene := get_tree().current_scene
+	if scene == null or scene.scene_file_path != MENU_SCENE:
+		get_tree().change_scene_to_file(MENU_SCENE)
 
 
-func _finish_round() -> void:
-	round_over = true
-	_round_active = false
-	var winner: int = alive_players[0] if alive_players.size() == 1 else 0
-	if winner != 0:
+@rpc("any_peer", "call_remote", "reliable")
+func _request_join() -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if in_game:
+		_kick.rpc_id(sender, "Игра уже идёт. Подожди, пока хост вернётся в меню.")
+		return
+	for pid in range(1, MAX_PLAYERS + 1):
+		if not players.has(pid):
+			players[pid] = {"peer": sender, "bug": BugCatalog.IDS[(pid - 1) % BugCatalog.IDS.size()]}
+			_broadcast_lobby()
+			if _autostart_at > 0 and players.size() >= _autostart_at:
+				start_game()
+			return
+	_kick.rpc_id(sender, "Все 4 места заняты.")
+
+
+@rpc("authority", "call_remote", "reliable")
+func _kick(message: String) -> void:
+	_on_failed(message)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _sync_lobby(p: Dictionary) -> void:
+	players = p
+	lobby_changed.emit()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _request_bug(bug_id: String) -> void:
+	if not multiplayer.is_server() or not BugCatalog.INFO.has(bug_id):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	for pid: int in players:
+		if int(players[pid]["peer"]) == sender:
+			players[pid]["bug"] = bug_id
+	_broadcast_lobby()
+
+
+# --- Матч -------------------------------------------------------------------------
+
+## Начать матч (на хосте или на одном ПК): все переходят на арену.
+func start_game() -> void:
+	if not is_host():
+		return
+	scores.clear()
+	for pid: int in players:
+		scores[pid] = 0
+	if online:
+		_sync_scores.rpc(scores)
+		_load_arena.rpc()
+	else:
+		_load_arena()
+
+
+@rpc("authority", "call_local", "reliable")
+func _load_arena() -> void:
+	in_game = true
+	_ready_peers.clear()
+	scores_changed.emit()
+	get_tree().change_scene_to_file(ARENA_SCENE)
+
+
+## Клиент загрузил арену — сообщаем хосту, чтобы тот не начинал раунд раньше времени.
+func notify_arena_ready() -> void:
+	if online and not multiplayer.is_server():
+		_arena_ready.rpc_id(1)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _arena_ready() -> void:
+	_ready_peers.append(multiplayer.get_remote_sender_id())
+
+
+func all_peers_ready() -> bool:
+	for pid: int in players:
+		var peer := int(players[pid]["peer"])
+		if peer != 1 and not _ready_peers.has(peer):
+			return false
+	return true
+
+
+## Засчитать победу (winner = 0 — ничья). Вызывает арена на хосте.
+func add_win(winner: int) -> void:
+	if winner > 0:
 		scores[winner] = int(scores.get(winner, 0)) + 1
-	round_won.emit(winner)
-	await get_tree().create_timer(restart_delay).timeout
-	get_tree().reload_current_scene()
+	scores_changed.emit()
+	if online:
+		_sync_scores.rpc(scores)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _sync_scores(s: Dictionary) -> void:
+	scores = s
+	scores_changed.emit()
+
+
+# --- Запуск из командной строки (для тестов) --------------------------------------
+# Godot --path . -- --local[=N] | --host | --join=IP   [--demo] [--autostart=N] [--shot=файл.png@сек]
+
+func _handle_cmdline() -> void:
+	var args := OS.get_cmdline_user_args()
+	for a in args:
+		if a == "--demo":
+			demo_mode = true
+		elif a.begins_with("--autostart="):
+			_autostart_at = a.get_slice("=", 1).to_int()
+		elif a.begins_with("--shot="):
+			_take_screenshot(a.get_slice("=", 1))
+	for a in args:
+		if a.begins_with("--local"):
+			setup_local(a.get_slice("=", 1).to_int() if "=" in a else 2)
+			start_game()
+		elif a == "--host":
+			host_game()
+			if _autostart_at == 1:
+				start_game()
+		elif a.begins_with("--join="):
+			join_game(a.get_slice("=", 1))
+
+
+func _take_screenshot(spec: String) -> void:
+	var parts := spec.split("@")
+	var delay := 4.0 if parts.size() < 2 else parts[1].to_float()
+	await get_tree().create_timer(delay).timeout
+	get_viewport().get_texture().get_image().save_png(parts[0])
+	get_tree().quit()

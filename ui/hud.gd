@@ -1,58 +1,100 @@
+class_name Hud
 extends CanvasLayer
-## HUD: счёт и таймер сверху, объявление победителя по центру. Слушает сигналы GameManager.
+## HUD: карточки игроков со счётом и таймер сверху, большие надписи по центру
+## (3-2-1, БОЙ!, победа), подсказка снизу. Esc — выход в меню.
 
 ## С какого остатка секунд таймер краснеет.
 @export var warning_seconds: int = 10
-@export var timer_color: Color = Color.WHITE
-@export var timer_warning_color: Color = Color(1.0, 0.35, 0.3)
 
-@onready var _score_label: Label = $ScoreLabel
-@onready var _timer_label: Label = $TimerLabel
-@onready var _center_label: Label = $CenterLabel
-
-var _timed_out: bool = false
+var _cards: HBoxContainer
+var _timer: Label
+var _banner: Label
+var _banner_tween: Tween
 
 
 func _ready() -> void:
-	GameManager.round_started.connect(_on_round_started)
-	GameManager.round_won.connect(_on_round_won)
-	GameManager.round_time_changed.connect(_on_round_time_changed)
-	GameManager.round_timed_out.connect(_on_round_timed_out)
-	_center_label.text = ""
-	_timer_label.text = ""
-	_update_score()
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+
+	_cards = HBoxContainer.new()
+	_cards.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_cards.offset_top = 16
+	_cards.alignment = BoxContainer.ALIGNMENT_CENTER
+	_cards.add_theme_constant_override("separation", 22)
+	_cards.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_cards)
+
+	_timer = UiStyle.label("", 54, Color.WHITE, 14)
+	_timer.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_timer.offset_top = 150
+	_timer.offset_bottom = 220
+	root.add_child(_timer)
+
+	_banner = UiStyle.label("", 150, Color.WHITE, 28)
+	_banner.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_banner.pivot_offset = Vector2(960, 540)
+	_banner.modulate.a = 0.0
+	root.add_child(_banner)
+
+	var hint := UiStyle.label("Перевернулся на спину? Жми атаку, чтобы встать быстрее   •   Esc — меню", 24, Color(1, 1, 1, 0.85), 8)
+	hint.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	hint.offset_top = -56
+	hint.offset_bottom = -16
+	root.add_child(hint)
+
+	GameManager.scores_changed.connect(_rebuild)
+	GameManager.lobby_changed.connect(_rebuild)
+	_rebuild()
 
 
-func _on_round_started(_ids: Array[int]) -> void:
-	_timed_out = false
-	_center_label.text = ""
-	_update_score()
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel"):
+		GameManager.leave_to_menu()
 
 
-func _on_round_time_changed(seconds_left: int) -> void:
-	_timer_label.text = "%d:%02d" % [floori(seconds_left / 60.0), seconds_left % 60]
-	var warn := seconds_left <= warning_seconds
-	_timer_label.add_theme_color_override("font_color", timer_warning_color if warn else timer_color)
+func show_banner(text: String, color: Color, long: bool = false) -> void:
+	_banner.text = text
+	_banner.label_settings.font_color = color
+	_banner.label_settings.font_size = 120 if "\n" in text else 160
+	if _banner_tween != null:
+		_banner_tween.kill()
+	_banner.modulate.a = 1.0
+	_banner.scale = Vector2(0.3, 0.3)
+	_banner.rotation = randf_range(-0.08, 0.08)
+	_banner_tween = create_tween()
+	_banner_tween.tween_property(_banner, "scale", Vector2.ONE, 0.5).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+	_banner_tween.parallel().tween_property(_banner, "rotation", 0.0, 0.3)
+	_banner_tween.tween_interval(2.4 if long else 0.25)
+	_banner_tween.tween_property(_banner, "modulate:a", 0.0, 0.25)
 
 
-func _on_round_timed_out() -> void:
-	_timed_out = true
+func set_timer(seconds: int) -> void:
+	_timer.text = "%d:%02d" % [floori(seconds / 60.0), seconds % 60]
+	var warn := seconds <= warning_seconds
+	_timer.label_settings.font_color = Color(1.0, 0.35, 0.3) if warn else Color.WHITE
+	if warn and seconds > 0:
+		_timer.pivot_offset = _timer.size / 2.0
+		_timer.scale = Vector2(1.3, 1.3)
+		create_tween().tween_property(_timer, "scale", Vector2.ONE, 0.3)
 
 
-func _on_round_won(winner_id: int) -> void:
-	if winner_id != 0:
-		_center_label.text = "Игрок %d победил!" % winner_id
-	elif _timed_out:
-		_center_label.text = "Время вышло!\nНичья!"
-	else:
-		_center_label.text = "Ничья!"
-	_update_score()
-
-
-func _update_score() -> void:
-	var parts: PackedStringArray = []
-	var ids: Array = GameManager.scores.keys()
+func _rebuild() -> void:
+	for c in _cards.get_children():
+		c.queue_free()
+	var ids: Array = GameManager.players.keys()
 	ids.sort()
-	for id: int in ids:
-		parts.append("Игрок %d: %d" % [id, GameManager.scores[id]])
-	_score_label.text = "   ".join(parts)
+	var me := GameManager.my_player_id() if GameManager.online else 0
+	for pid: int in ids:
+		var info: Dictionary = GameManager.players[pid]
+		var panel := PanelContainer.new()
+		panel.add_theme_stylebox_override("panel", UiStyle.box(GameManager.player_color(pid).darkened(0.15)))
+		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", -2)
+		panel.add_child(v)
+		v.add_child(UiStyle.label("ИГРОК %d%s" % [pid, "  (ТЫ)" if pid == me else ""], 26))
+		v.add_child(UiStyle.label(BugCatalog.display_name(info["bug"]), 22, Color(1, 1, 1, 0.9), 6))
+		v.add_child(UiStyle.label("★ %d" % int(GameManager.scores.get(pid, 0)), 34, Color(1, 0.88, 0.3)))
+		_cards.add_child(panel)
