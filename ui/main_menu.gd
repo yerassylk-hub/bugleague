@@ -8,6 +8,7 @@ const ROLES: Dictionary = {
 	"mantis": "COUNTER",
 	"ant": "SPEED",
 	"firefly": "CONTROL",
+	"dragonfly": "AIR",
 }
 
 var _state: String = "home"  # home | local | lobby
@@ -24,12 +25,16 @@ var _home_bar: HBoxContainer
 var _setup_bar: HBoxContainer
 var _ip: LineEdit
 var _pickers: Array[VBoxContainer] = []
-var _picker_roles: Array[Label] = []
+var _picker_roles: Array[PanelContainer] = []
+var _picker_cards: Array[PanelContainer] = []
 var _picker_names: Array[Label] = []
 var _picker_descs: Array[Label] = []
 var _picker_arrows: Array[Array] = []
 var _count_box: HBoxContainer
 var _start_btn: Button
+var _mode_box: HBoxContainer
+var _mode_label: Label
+var _mode_arrows: Array[Button] = []
 
 
 func _ready() -> void:
@@ -66,7 +71,6 @@ func _process(delta: float) -> void:
 func _on_local() -> void:
 	GameManager.setup_local(2)
 	_state = "local"
-	_set_status("P1: WASD · Space · L-Shift      P2: Arrows · Enter · R-Shift")
 	_refresh()
 
 
@@ -117,6 +121,12 @@ func _on_start() -> void:
 		GameManager.start_game()
 
 
+func _on_mode(step: int) -> void:
+	var ids := GameManager.MODE_IDS
+	GameManager.set_mode(ids[posmod(ids.find(GameManager.mode) + step, ids.size())])
+	_refresh()
+
+
 func _on_arrow(pid: int, step: int) -> void:
 	if GameManager.players.has(pid):
 		GameManager.set_bug(pid, BugCatalog.next(GameManager.players[pid]["bug"], step))
@@ -160,8 +170,10 @@ func _refresh() -> void:
 		else:
 			tag.text = "OPEN SLOT" if GameManager.online else ""
 			tag.modulate = Color(UiStyle.CREAM, 0.5)
-		_pickers[i].modulate.a = 1.0 if (home or has) else 0.0
-		_picker_roles[i].text = ROLES.get(bug_id, "")
+		_picker_cards[i].modulate.a = 1.0 if (home or has) else 0.0
+		var role: String = ROLES.get(bug_id, "")
+		(_picker_roles[i].get_node("Text") as Label).text = role
+		_picker_roles[i].visible = role != ""
 		_picker_names[i].text = BugCatalog.display_name(bug_id)
 		_picker_descs[i].text = BugCatalog.description(bug_id)
 		var mine := has and (not GameManager.online or pid == me)
@@ -169,6 +181,13 @@ func _refresh() -> void:
 			b.modulate.a = 1.0 if mine else 0.0
 			b.disabled = not mine
 	_count_box.visible = _state == "local"
+	var can_mode := _state == "local" or (GameManager.online and multiplayer.is_server())
+	_mode_box.visible = not home
+	_mode_label.text = GameManager.mode_title()
+	for b in _mode_arrows:
+		b.visible = can_mode
+	if _state == "local":
+		_set_status("%s — %s\nP1: WASD · Space · L-Shift      P2: Arrows · Enter · R-Shift" % [GameManager.mode_title(), GameManager.mode_hint()])
 	_start_btn.visible = _state == "local" or (GameManager.online and multiplayer.is_server())
 	if _state == "lobby":
 		if GameManager.is_relay() and multiplayer.is_server():
@@ -181,7 +200,7 @@ func _refresh() -> void:
 		elif me == 0:
 			_set_status("Joining %s ...\n(the first time the server wakes up, it can take up to a minute)" % _join_ip)
 		else:
-			_set_status("Connected! Pick your bug — the host starts the match.")
+			_set_status("Connected! Pick your bug — the host starts the match.\nMode: %s" % GameManager.mode_title())
 
 
 func _show_bug(slot: int, bug_id: String) -> void:
@@ -341,9 +360,7 @@ func _build_ui() -> void:
 	logo.position = Vector2(84, 56)
 	logo.add_theme_constant_override("separation", 6)
 	root.add_child(logo)
-	var title := UiStyle.label("BUG LEAGUE", 92, UiStyle.CREAM, 14)
-	title.label_settings.font = UiStyle.title_font()
-	title.label_settings.shadow_size = 1
+	var title := UiStyle.title("BUG LEAGUE", 96, UiStyle.CREAM)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	logo.add_child(title)
 	var line := ColorRect.new()
@@ -351,9 +368,8 @@ func _build_ui() -> void:
 	line.custom_minimum_size = Vector2(140, 5)
 	line.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	logo.add_child(line)
-	var sub := UiStyle.label("BACKYARD ARENA BRAWL", 22, UiStyle.CREAM, 8)
-	sub.label_settings.font = UiStyle.title_font()
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var sub := UiStyle.pill(Color(UiStyle.INK, 0.7), "BACKYARD ARENA BRAWL", 18, UiStyle.CREAM)
+	sub.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	logo.add_child(sub)
 
 	# Подсказки и статус сети — справа сверху.
@@ -369,42 +385,58 @@ func _build_ui() -> void:
 	_status.custom_minimum_size.x = 620
 	_status_panel.add_child(_status)
 
-	# Под каждым жуком: роль, имя со стрелками, описание суперсилы.
+	# Под каждым жуком — карточка: роль, имя со стрелками, описание суперсилы.
 	var row := HBoxContainer.new()
 	row.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	row.offset_top = -340
-	row.offset_bottom = -150
+	row.offset_top = -360
+	row.offset_bottom = -160
+	row.offset_left = 30
+	row.offset_right = -30
+	row.add_theme_constant_override("separation", 24)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(row)
 	for i in 4:
 		var pid := i + 1
+		var card := PanelContainer.new()
+		var cs := UiStyle.panel(22)
+		cs.bg_color = Color(UiStyle.INK, 0.66)
+		cs.content_margin_top = 12
+		cs.content_margin_bottom = 14
+		cs.content_margin_left = 16
+		cs.content_margin_right = 16
+		card.add_theme_stylebox_override("panel", cs)
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.size_flags_vertical = Control.SIZE_SHRINK_END
+		card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(card)
 		var col := VBoxContainer.new()
-		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		col.add_theme_constant_override("separation", 2)
-		row.add_child(col)
-		var role := UiStyle.label("", 18, UiStyle.ACCENT, 6)
-		role.label_settings.font = UiStyle.title_font()
+		col.add_theme_constant_override("separation", 6)
+		card.add_child(col)
+		var role := UiStyle.pill(UiStyle.ACCENT, "", 15)
+		(role.get_node("Text") as Label).label_settings.font = UiStyle.title_font()
 		col.add_child(role)
 		var name_line := HBoxContainer.new()
 		name_line.alignment = BoxContainer.ALIGNMENT_CENTER
-		name_line.add_theme_constant_override("separation", 12)
+		name_line.add_theme_constant_override("separation", 10)
 		col.add_child(name_line)
-		var left := UiStyle.button("‹", Color(UiStyle.INK, 0.75), 30)
+		var left := UiStyle.round_button("‹", UiStyle.STONE, 28)
 		left.pressed.connect(_on_arrow.bind(pid, -1))
-		var name_label := UiStyle.label("", 36, UiStyle.CREAM, 8)
-		name_label.custom_minimum_size.x = 240
-		var right := UiStyle.button("›", Color(UiStyle.INK, 0.75), 30)
+		var name_label := UiStyle.label("", 34, UiStyle.CREAM)
+		name_label.label_settings.font = UiStyle.title_font()
+		name_label.custom_minimum_size.x = 230
+		var right := UiStyle.round_button("›", UiStyle.STONE, 28)
 		right.pressed.connect(_on_arrow.bind(pid, 1))
 		name_line.add_child(left)
 		name_line.add_child(name_label)
 		name_line.add_child(right)
-		var desc := UiStyle.label("", 20, UiStyle.CREAM, 6)
+		var desc := UiStyle.label("", 18, UiStyle.MUTED)
 		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		desc.custom_minimum_size = Vector2(380, 64)
+		desc.custom_minimum_size = Vector2(340, 56)
 		desc.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		col.add_child(desc)
 		_pickers.append(col)
+		_picker_cards.append(card)
 		_picker_roles.append(role)
 		_picker_names.append(name_label)
 		_picker_descs.append(desc)
@@ -449,12 +481,31 @@ func _build_ui() -> void:
 	_count_box = HBoxContainer.new()
 	_count_box.add_theme_constant_override("separation", 10)
 	_setup_bar.add_child(_count_box)
-	var minus := UiStyle.button("− PLAYER", UiStyle.STONE, 26)
+	var minus := UiStyle.button("−  PLAYER", UiStyle.STONE, 24)
 	minus.pressed.connect(_on_count.bind(-1))
-	var plus := UiStyle.button("+ PLAYER", UiStyle.STONE, 26)
+	var plus := UiStyle.button("+  PLAYER", UiStyle.STONE, 24)
 	plus.pressed.connect(_on_count.bind(1))
 	_count_box.add_child(minus)
 	_count_box.add_child(plus)
+	_mode_box = HBoxContainer.new()
+	_mode_box.add_theme_constant_override("separation", 8)
+	_setup_bar.add_child(_mode_box)
+	var mode_prev := UiStyle.round_button("‹", UiStyle.SLATE, 26)
+	mode_prev.pressed.connect(_on_mode.bind(-1))
+	var mode_next := UiStyle.round_button("›", UiStyle.SLATE, 26)
+	mode_next.pressed.connect(_on_mode.bind(1))
+	var mode_col := VBoxContainer.new()
+	mode_col.add_theme_constant_override("separation", -4)
+	var mode_cap := UiStyle.label("MODE", 13, UiStyle.MUTED)
+	_mode_label = UiStyle.label("", 22, UiStyle.CREAM)
+	_mode_label.label_settings.font = UiStyle.title_font()
+	_mode_label.custom_minimum_size.x = 250
+	mode_col.add_child(mode_cap)
+	mode_col.add_child(_mode_label)
+	_mode_box.add_child(mode_prev)
+	_mode_box.add_child(mode_col)
+	_mode_box.add_child(mode_next)
+	_mode_arrows = [mode_prev, mode_next]
 	_start_btn = UiStyle.button("FIGHT!", UiStyle.ACCENT, 36)
 	_start_btn.custom_minimum_size.x = 260
 	_start_btn.pressed.connect(_on_start)

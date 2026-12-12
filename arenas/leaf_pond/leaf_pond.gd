@@ -1,227 +1,32 @@
-extends Node3D
-## Арена «Листок над лужей». Строит декор, двигает камеру, ведёт раунды.
-## Раундами управляет только хост (или единственный компьютер), остальным шлёт события по сети.
+extends ArenaBase
+## Арена «Листок над лужей»: лист с зубчатым краем на воде, капли росы — препятствия.
+## Раунды, режимы и камера — в ArenaBase (arenas/arena_base.gd).
 
 const WATER_SHADER: Shader = preload("res://art/shaders/water.gdshader")
 const LEAF_SHADER: Shader = preload("res://art/shaders/leaf.gdshader")
-const VIGNETTE_SHADER: Shader = preload("res://art/shaders/vignette.gdshader")
 
 @export var leaf_radius: float = 8.0
-## Длительность раунда в секундах; по истечении — ничья.
-@export var round_duration: float = 75.0
-@export var countdown_from: int = 3
-@export var restart_delay: float = 3.5
-@export var camera_offset: Vector3 = Vector3(0, 14.0, 9.5)
 
-@onready var bugs_root: Node3D = $Bugs
-@onready var spawner: MultiplayerSpawner = $BugSpawner
-@onready var bounds: Area3D = $Bounds
-@onready var camera: Camera3D = $Camera3D
-@onready var sun: DirectionalLight3D = $Sun
-@onready var hud: Hud = $HUD
-
-var _alive: Array[int] = []
-var _fighting: bool = false
-var _started: bool = false
-var _wait: float = 0.0
-var _time_left: float = 0.0
-var _last_second: int = -1
-var _cam_target: Vector3 = Vector3.ZERO
-var _shake: float = 0.0
-var _t: float = 0.0
 var _floaters: Array[Node3D] = []
 var _reeds: Array[Node3D] = []
 
 
-func _ready() -> void:
-	spawner.spawn_function = _spawn_bug
-	bounds.body_exited.connect(_on_body_exited)
-	GameManager.peer_left.connect(_on_peer_left)
-	_build_world()
-	if not multiplayer.is_server():
-		GameManager.notify_arena_ready()
+func _init() -> void:
+	map_title = "LEAF POND"
+	floor_radius = 7.7
 
 
-func _process(delta: float) -> void:
-	_t += delta
-	_update_camera(delta)
+func animate_world(delta: float) -> void:
 	for f in _floaters:
 		f.position.y = -0.3 + sin(_t * 1.2 + float(f.get_meta("phase"))) * 0.06
 		f.rotation.y += delta * 0.05
 	for r in _reeds:
 		r.rotation.z = sin(_t * 0.9 + float(r.get_meta("phase"))) * 0.05
-	if not multiplayer.is_server():
-		return
-	if not _started:
-		_wait += delta
-		if GameManager.all_peers_ready() or _wait > 6.0:
-			_started = true
-			_start_round()
-	elif _fighting:
-		_time_left = maxf(_time_left - delta, 0.0)
-		var sec := ceili(_time_left)
-		if sec != _last_second:
-			_last_second = sec
-			_show_timer.rpc(sec)
-		if _time_left <= 0.0:
-			_end_round(0, true)
-
-
-## Тряска камеры (вызывается эффектами через группу «arena»).
-func shake(amount: float) -> void:
-	_shake = maxf(_shake, amount)
-
-
-# --- Раунды (только на хосте) ------------------------------------------------------
-
-func _start_round() -> void:
-	_fighting = false
-	for c in bugs_root.get_children():
-		var b := c as BaseBug
-		if b != null:
-			b.is_out = true
-		c.queue_free()
-	await get_tree().process_frame
-	if not is_inside_tree():
-		return
-	var points := get_tree().get_nodes_in_group("spawn_points")
-	var ids: Array = GameManager.players.keys()
-	ids.sort()
-	_alive.clear()
-	for i in ids.size():
-		var pid: int = ids[i]
-		var info: Dictionary = GameManager.players[pid]
-		var p := points[i % points.size()] as Node3D
-		spawner.spawn({"pid": pid, "bug": info["bug"], "peer": info["peer"], "pos": p.global_position})
-		_alive.append(pid)
-	_set_controls(false)
-	_time_left = round_duration
-	_last_second = ceili(_time_left)
-	_show_timer.rpc(_last_second)
-	await get_tree().create_timer(0.6).timeout
-	for n in range(countdown_from, 0, -1):
-		if not is_inside_tree():
-			return
-		_announce.rpc(str(n), UiStyle.CREAM, false)
-		await get_tree().create_timer(0.75).timeout
-	if not is_inside_tree():
-		return
-	_announce.rpc("FIGHT!", UiStyle.ACCENT, false)
-	_set_controls(true)
-	_fighting = true
-
-
-func _spawn_bug(data: Variant) -> Node:
-	var d: Dictionary = data
-	var bug: BaseBug = BugCatalog.scene(d["bug"]).instantiate()
-	var pos: Vector3 = d["pos"]
-	bug.name = "Bug%d" % int(d["pid"])
-	bug.player_id = d["pid"]
-	bug.peer_id = d["peer"]
-	bug.position = pos
-	bug.facing_yaw = atan2(-pos.x, -pos.z)
-	bug.knocked_out.connect(_on_knocked_out)
-	return bug
-
-
-func _set_controls(on: bool) -> void:
-	for c in bugs_root.get_children():
-		var b := c as BaseBug
-		if b != null:
-			b.controls_enabled = on
-
-
-func _on_body_exited(body: Node3D) -> void:
-	if is_inside_tree() and multiplayer.is_server() and body is BaseBug:
-		(body as BaseBug).knock_out()
-
-
-func _on_peer_left(pid: int) -> void:
-	var b := bugs_root.get_node_or_null("Bug%d" % pid) as BaseBug
-	if b != null:
-		b.knock_out()
-
-
-func _on_knocked_out(pid: int) -> void:
-	if not multiplayer.is_server():
-		return
-	_alive.erase(pid)
-	if not _fighting:
-		return
-	if _alive.is_empty() or (_alive.size() == 1 and GameManager.players.size() > 1):
-		_end_round(_alive[0] if _alive.size() == 1 else 0, false)
-
-
-func _end_round(winner: int, timed_out: bool) -> void:
-	_fighting = false
-	_set_controls(false)
-	GameManager.add_win(winner)
-	_round_over.rpc(winner, timed_out)
-	await get_tree().create_timer(restart_delay).timeout
-	if is_inside_tree():
-		_start_round()
-
-
-@rpc("authority", "call_local", "reliable")
-func _announce(text: String, color: Color, long: bool) -> void:
-	hud.show_banner(text, color, long)
-
-
-@rpc("authority", "call_local", "reliable")
-func _show_timer(seconds: int) -> void:
-	hud.set_timer(seconds)
-
-
-@rpc("authority", "call_local", "reliable")
-func _round_over(winner: int, timed_out: bool) -> void:
-	if winner == 0:
-		hud.show_banner("TIME'S UP!\nDRAW" if timed_out else "DRAW!", UiStyle.CREAM, true)
-		return
-	hud.show_banner("PLAYER %d\nWINS!" % winner, GameManager.player_color(winner), true)
-	var b := bugs_root.get_node_or_null("Bug%d" % winner) as BaseBug
-	if b != null:
-		b.model.play("victory")
-
-
-# --- Камера ---------------------------------------------------------------------
-
-func _update_camera(delta: float) -> void:
-	var sum := Vector3.ZERO
-	var alive: Array[BaseBug] = []
-	for c in bugs_root.get_children():
-		var b := c as BaseBug
-		if b != null and not b.is_out:
-			sum += b.global_position
-			alive.append(b)
-	var center := sum / alive.size() if not alive.is_empty() else Vector3.ZERO
-	var spread := 0.0
-	for b in alive:
-		spread = maxf(spread, b.global_position.distance_to(center))
-	_cam_target = _cam_target.lerp(center * 0.35, 1.0 - exp(-2.0 * delta))
-	var zoom := clampf(1.18 + spread / 26.0, 1.18, 1.4)
-	_shake = move_toward(_shake, 0.0, delta * 2.5)
-	var jitter := Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * _shake * 0.4
-	camera.position = _cam_target + camera_offset * zoom + jitter
-	# Точка взгляда чуть ниже центра листа: сверху остаётся место под карточки игроков.
-	camera.look_at(_cam_target + Vector3(0, 0, 0.35) + jitter * 0.5)
 
 
 # --- Мир -------------------------------------------------------------------------
 
-func _add_vignette() -> void:
-	var layer := CanvasLayer.new()
-	layer.layer = 0
-	var rect := ColorRect.new()
-	rect.set_anchors_preset(Control.PRESET_FULL_RECT)
-	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var m := ShaderMaterial.new()
-	m.shader = VIGNETTE_SHADER
-	rect.material = m
-	layer.add_child(rect)
-	add_child(layer)
-
-
-func _build_world() -> void:
+func build_world() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
@@ -264,7 +69,7 @@ func _build_world() -> void:
 	sun.shadow_blur = 1.5
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 40.0
-	_add_vignette()
+	add_vignette()
 
 	# Вода.
 	var water := MeshInstance3D.new()
@@ -288,6 +93,7 @@ func _build_world() -> void:
 	var leaf := Node3D.new()
 	leaf.name = "Leaf"
 	add_child(leaf)
+	floor_node = leaf
 	# Верх листа — свой меш с зубчатым краем и кончиком, раскраска и прожилки — в leaf.gdshader.
 	var leaf_mi := MeshInstance3D.new()
 	leaf_mi.mesh = LeafMesh.build(leaf_radius, 0.32)
