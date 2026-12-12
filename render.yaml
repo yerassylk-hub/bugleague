@@ -1,0 +1,10 @@
+# Бесплатный сервер для онлайна по коду комнаты (Render → New → Blueprint → этот репозиторий).
+services:
+  - type: web
+    name: bugleague-relay
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm install
+    startCommand: node relay.js
+    healthCheckPath: /
