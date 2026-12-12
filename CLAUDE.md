@@ -70,7 +70,14 @@ res://
 - Узел `Bugs` + `MultiplayerSpawner` `BugSpawner` (жуков спавнит только хост). Пример — `arenas/leaf_pond/`.
 - Скрипт арены — `extends ArenaBase` (`arenas/arena_base.gd`): там раунды, режимы, камера, виньетка. Арена только строит мир в `build_world()` и кладёт пол в `floor_node` (его сжимает режим SHRINK). По желанию: `is_on_floor(pos)` для некруглого пола, `arena_physics(bug, delta)` для особой физики пола (только сервер), `animate_world(delta)` для декора.
 - Новая арена = папка `arenas/<id>/` (сцена по образцу `stump.tscn` + скрипт) и строка в `GameManager.ARENAS`. Каждый раунд выпадает случайная арена (не та же подряд).
-- Режимы — `GameManager.MODES`: `classic` (последний на арене), `shrink` (пол сжимается), `king` (стоять одному в круге 12 с; после вылета — респаун). Тест: `Godot --path . -- --local=4 --demo --map=stump --mode=king`.
+- Режимы — `GameManager.MODES` (у режима может быть свой список `arenas`, иначе — случайная из `ARENAS`):
+  `classic` (последний на арене), `shrink` (пол сжимается), `king` (стоять одному в круге; респаун),
+  `brawl` (атака стреляет семечком, 5 сердечек, урон и от толчков — `ArenaBase._damage`; проигравший улетает со звёздочками, без крови),
+  `soccer` (арена `pitch/`, мяч `soccer_ball.gd`, нечётные игроки против чётных, до 3 голов),
+  `race` (арена `sunflower_climb/`, гонка по стеблю, препятствия — `AnimatableBody3D`, падение = к последнему флажку).
+  Свои правила арена задаёт хуками `ArenaBase`: `rules_tick`, `on_round_start`, `on_bug_attacked`, `respawn_point`, `camera_focus`, `finish_round`, `end_round_team`.
+  `BaseBug` шлёт сигналы `attacked(bug)` и `pushed(bug, force)` (только сервер).
+  Тест: `Godot --path . -- --local=4 --demo --map=stump --mode=king`.
 
 Угроза:
 - Корень с группой `hazard`, метод `func activate() -> void`.

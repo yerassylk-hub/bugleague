@@ -11,6 +11,10 @@ signal knocked_out(player_id: int)
 signal flipped(player_id: int)
 signal got_up(player_id: int)
 signal ability_used(player_id: int)
+## Жук нажал атаку (после перезарядки). Только на сервере. Режимы ловят: выстрел, удар по мячу.
+signal attacked(bug: BaseBug)
+## Жука толкнули с силой force. Только на сервере. Режим BRAWL превращает это в урон.
+signal pushed(bug: BaseBug, force: float)
 
 const PLAYER_COLORS: Array[Color] = [
 	Color(1.0, 0.33, 0.3), Color(0.25, 0.6, 1.0), Color(0.35, 0.9, 0.35), Color(1.0, 0.78, 0.15),
@@ -163,6 +167,7 @@ func push(direction: Vector3, force: float) -> void:
 		return
 	apply_central_impulse(direction.normalized() * force)
 	_fx.rpc("hit", direction)
+	pushed.emit(self, force)
 	if not is_flipped and force / mass >= flip_speed_threshold:
 		flip_over()
 
@@ -322,6 +327,7 @@ func _try_attack() -> void:
 		return
 	_attack_timer = attack_cooldown
 	_fx.rpc("attack", Vector3.ZERO)
+	attacked.emit(self)
 	var facing := get_facing()
 	var run_bonus := maxf(linear_velocity.dot(facing), 0.0) * mass * momentum_transfer
 	var impulse := attack_impulse + run_bonus

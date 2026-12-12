@@ -35,6 +35,15 @@ extends Node3D
 @export var hill_move_every: float = 15.0
 @export var respawn_delay: float = 2.2
 
+@export_group("Режим BRAWL")
+@export var max_hp: float = 100.0
+## Урон от толчка: сила толчка × этот множитель (не меньше 4).
+@export var push_damage: float = 2.0
+@export var shot_damage: float = 10.0
+@export var shot_speed: float = 17.0
+@export var shot_range: float = 13.0
+@export var shot_impulse: float = 2.5
+
 @onready var bugs_root: Node3D = $Bugs
 @onready var spawner: MultiplayerSpawner = $BugSpawner
 @onready var bounds: Area3D = $Bounds
@@ -63,6 +72,11 @@ var _hill_points: Dictionary = {}
 var _hill_sync: float = 0.0
 var _shrink_ring: MeshInstance3D
 var _round_done: bool = false
+## BRAWL: здоровье игроков и летящие семечки.
+var _hp: Dictionary = {}
+var _shots: Array[Dictionary] = []
+var _shot_id: int = 0
+var _shot_views: Dictionary = {}
 
 
 func _ready() -> void:
@@ -98,6 +112,67 @@ func arena_physics(_bug: BaseBug, _delta: float) -> void:
 	pass
 
 
+## Свои правила раунда (футбол, гонка) — вызывается каждый кадр боя на сервере.
+func rules_tick(_delta: float) -> void:
+	pass
+
+
+## Начало раунда на сервере (сразу после появления жуков).
+func on_round_start() -> void:
+	pass
+
+
+## Жук нажал атаку (сервер), если режим не BRAWL. Футбол бьёт по мячу.
+func on_bug_attacked(_bug: BaseBug) -> void:
+	pass
+
+
+## Где появляется выбывший жук в режимах с респауном.
+func respawn_point(_pid: int) -> Vector3:
+	var best: Node3D = null
+	var best_d := -1.0
+	for p: Node in get_tree().get_nodes_in_group("spawn_points"):
+		var m := p as Node3D
+		var d := m.global_position.distance_to(_hill_pos)
+		if d > best_d:
+			best_d = d
+			best = m
+	return best.global_position
+
+
+## Кто победил, когда время вышло (0 — ничья). По умолчанию для KING и BRAWL.
+func time_up_winner() -> int:
+	var table: Dictionary = _hill_points if GameManager.mode == "king" else _hp
+	var winner := 0
+	var best := 0.0
+	var tie := false
+	for pid: int in table:
+		if GameManager.mode == "brawl" and not _alive.has(pid):
+			continue
+		var p: float = table[pid]
+		if p > best + 0.01:
+			best = p
+			winner = pid
+			tie = false
+		elif absf(p - best) <= 0.01 and p > 0.0:
+			tie = true
+	return 0 if tie else winner
+
+
+## Куда смотрит камера и насколько отъезжает (переопределяет гонка).
+func camera_focus(center: Vector3, _alive_bugs: Array[BaseBug]) -> Vector3:
+	return center * 0.35
+
+
+func camera_zoom(spread: float) -> float:
+	return clampf(1.18 + spread / 26.0, 1.18, 1.4)
+
+
+## В каких режимах выбывший жук возвращается в бой.
+func uses_respawn() -> bool:
+	return GameManager.mode in ["king", "soccer", "race"]
+
+
 # --- Цикл -----------------------------------------------------------------------
 
 func _process(delta: float) -> void:
@@ -120,6 +195,8 @@ func _process(delta: float) -> void:
 			_show_timer.rpc(sec)
 		if GameManager.mode == "king":
 			_update_hill(delta)
+		if _fighting:
+			rules_tick(delta)
 		if _fighting and _time_left <= 0.0:
 			_on_time_up()
 
@@ -135,6 +212,8 @@ func _physics_process(delta: float) -> void:
 			b.knock_out()
 			continue
 		arena_physics(b, delta)
+	if not _shots.is_empty():
+		_update_shots(delta)
 
 
 ## Тряска камеры (вызывается эффектами через группу «arena»).
@@ -156,12 +235,16 @@ func _start_round() -> void:
 		_spawn_player(pid, (points[i % points.size()] as Node3D).global_position)
 		_alive.append(pid)
 		_hill_points[pid] = 0.0
+		_hp[pid] = max_hp
 	_set_controls(false)
 	_time_left = round_duration
 	_last_second = ceili(_time_left)
 	_show_timer.rpc(_last_second)
 	if GameManager.mode == "king":
 		_move_hill()
+	if GameManager.mode == "brawl":
+		_sync_hp.rpc(_hp)
+	on_round_start()
 	_announce.rpc(map_title, UiStyle.CREAM, false)
 	await get_tree().create_timer(1.3).timeout
 	for n in range(countdown_from, 0, -1):
@@ -171,7 +254,7 @@ func _start_round() -> void:
 		await get_tree().create_timer(0.75).timeout
 	if not is_inside_tree():
 		return
-	_announce.rpc("FIGHT!", UiStyle.ACCENT, false)
+	_announce.rpc("GO!" if GameManager.mode == "race" else "FIGHT!", UiStyle.ACCENT, false)
 	_set_controls(true)
 	_fighting = true
 
@@ -192,6 +275,8 @@ func _spawn_bug(data: Variant) -> Node:
 	bug.facing_yaw = atan2(-pos.x, -pos.z)
 	bug.controls_enabled = _fighting
 	bug.knocked_out.connect(_on_knocked_out)
+	bug.attacked.connect(_on_bug_attacked)
+	bug.pushed.connect(_on_bug_pushed)
 	return bug
 
 
@@ -217,7 +302,7 @@ func _on_peer_left(pid: int) -> void:
 func _on_knocked_out(pid: int) -> void:
 	if not multiplayer.is_server():
 		return
-	if GameManager.mode == "king":
+	if uses_respawn():
 		if _fighting:
 			_respawn_later(pid)
 		return
@@ -237,33 +322,11 @@ func _respawn_later(pid: int) -> void:
 		await get_tree().process_frame
 		if not is_inside_tree() or not _fighting:
 			return
-	var best: Node3D = null
-	var best_d := -1.0
-	for p: Node in get_tree().get_nodes_in_group("spawn_points"):
-		var m := p as Node3D
-		var d := m.global_position.distance_to(_hill_pos)
-		if d > best_d:
-			best_d = d
-			best = m
-	_spawn_player(pid, best.global_position)
+	_spawn_player(pid, respawn_point(pid))
 
 
 func _on_time_up() -> void:
-	if GameManager.mode != "king":
-		_end_round(0, true)
-		return
-	var winner := 0
-	var best := 0.0
-	var tie := false
-	for pid: int in _hill_points:
-		var p: float = _hill_points[pid]
-		if p > best + 0.01:
-			best = p
-			winner = pid
-			tie = false
-		elif absf(p - best) <= 0.01 and p > 0.0:
-			tie = true
-	_end_round(0 if tie else winner, true)
+	_end_round(0 if GameManager.mode in ["classic", "shrink"] else time_up_winner(), true)
 
 
 func _end_round(winner: int, timed_out: bool) -> void:
@@ -277,6 +340,42 @@ func _end_round(winner: int, timed_out: bool) -> void:
 	await get_tree().create_timer(restart_delay).timeout
 	if is_inside_tree():
 		GameManager.next_round()
+
+
+## Победа команды (футбол): звезда каждому игроку команды и свой баннер.
+func end_round_team(pids: Array, banner: String, color: Color) -> void:
+	if _round_done:
+		return
+	_round_done = true
+	_fighting = false
+	_set_controls(false)
+	for pid: int in pids:
+		GameManager.add_win(pid)
+	if pids.is_empty():
+		GameManager.add_win(0)
+	_team_over.rpc(pids, banner, color)
+	await get_tree().create_timer(restart_delay).timeout
+	if is_inside_tree():
+		GameManager.next_round()
+
+
+@rpc("authority", "call_local", "reliable")
+func _team_over(pids: Array, banner: String, color: Color) -> void:
+	hud.show_banner(banner, color, true)
+	for pid: int in pids:
+		var b := bugs_root.get_node_or_null("Bug%d" % pid) as BaseBug
+		if b != null:
+			b.model.play("victory")
+
+
+## Объявление на всех компьютерах (для арен со своими правилами).
+func announce(text: String, color: Color, long: bool = false) -> void:
+	_announce.rpc(text, color, long)
+
+
+## Победитель-игрок (для арен со своими правилами).
+func finish_round(winner: int) -> void:
+	_end_round(winner, false)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -386,6 +485,8 @@ func _update_mode_visuals(delta: float) -> void:
 				_shrink_ring.visible = elapsed > -3.0 and shrink > shrink_min + 0.001
 				var pulse := 0.55 + 0.45 * absf(sin(_t * 4.0))
 				(_shrink_ring.material_override as StandardMaterial3D).albedo_color.a = pulse
+		"brawl":
+			_update_brawl_visuals(delta)
 		"king":
 			if _hill != null:
 				_hill.position = _hill.position.lerp(_hill_pos, 1.0 - exp(-4.0 * delta))
@@ -445,6 +546,128 @@ func _sync_hill(points: Dictionary, pos: Vector3) -> void:
 	hud.set_progress(shown)
 
 
+# --- BRAWL: здоровье и выстрелы ---------------------------------------------------
+
+func _on_bug_attacked(bug: BaseBug) -> void:
+	if not _fighting:
+		return
+	if GameManager.mode != "brawl":
+		on_bug_attacked(bug)
+		return
+	# Атака стреляет семечком вперёд (и всё ещё толкает вблизи).
+	_shot_id += 1
+	var dir := bug.get_facing()
+	var pos := bug.global_position + dir * (bug.body_radius + 0.3) + Vector3(0, 0.45, 0)
+	_shots.append({"id": _shot_id, "pos": pos, "dir": dir, "owner": bug.player_id, "left": shot_range})
+	_shot_fx.rpc(_shot_id, pos, dir, GameManager.player_color(bug.player_id))
+
+
+func _on_bug_pushed(bug: BaseBug, force: float) -> void:
+	if GameManager.mode == "brawl" and _fighting:
+		_damage(bug, maxf(force * push_damage, 4.0))
+
+
+func _damage(bug: BaseBug, amount: float) -> void:
+	if bug.is_out or not _hp.has(bug.player_id):
+		return
+	_hp[bug.player_id] = maxf(float(_hp[bug.player_id]) - amount, 0.0)
+	_sync_hp.rpc(_hp)
+	if float(_hp[bug.player_id]) <= 0.0:
+		bug.knock_out()
+
+
+func _update_shots(delta: float) -> void:
+	for i in range(_shots.size() - 1, -1, -1):
+		var sh := _shots[i]
+		var step: float = shot_speed * delta
+		var dir: Vector3 = sh["dir"]
+		var pos: Vector3 = sh["pos"] + dir * step
+		sh["pos"] = pos
+		sh["left"] = float(sh["left"]) - step
+		var hit := false
+		for c in bugs_root.get_children():
+			var b := c as BaseBug
+			if b == null or b.is_out or b.player_id == int(sh["owner"]):
+				continue
+			var d := b.global_position - pos
+			d.y = 0.0
+			if d.length() <= b.body_radius + 0.3:
+				b.push(dir, shot_impulse)
+				_damage(b, shot_damage)
+				hit = true
+				break
+		if hit or float(sh["left"]) <= 0.0:
+			_shot_end.rpc(int(sh["id"]))
+			_shots.remove_at(i)
+
+
+@rpc("authority", "call_local", "reliable")
+func _shot_fx(id: int, pos: Vector3, dir: Vector3, color: Color) -> void:
+	var seed_node := Node3D.new()
+	add_child(seed_node)
+	seed_node.global_position = pos
+	var m := MeshInstance3D.new()
+	m.mesh = BugModel.ball(0.17)
+	m.scale = Vector3(0.8, 0.8, 1.5)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color.lightened(0.3)
+	mat.emission_enabled = true
+	mat.emission = color
+	mat.emission_energy_multiplier = 1.6
+	m.material_override = mat
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	seed_node.add_child(m)
+	seed_node.look_at(pos + dir, Vector3.UP)
+	seed_node.set_meta("dir", dir)
+	_shot_views[id] = seed_node
+
+
+@rpc("authority", "call_local", "reliable")
+func _shot_end(id: int) -> void:
+	var n := _shot_views.get(id) as Node3D
+	_shot_views.erase(id)
+	if n != null:
+		n.queue_free()
+
+
+@rpc("authority", "call_local", "reliable")
+func _sync_hp(hp: Dictionary) -> void:
+	_hp = hp
+	var shown: Dictionary = {}
+	for pid: int in hp:
+		shown[pid] = clampf(float(hp[pid]) / max_hp, 0.0, 1.0)
+	hud.set_progress(shown)
+
+
+## На всех компьютерах: семечки летят, над жуками — сердечки.
+func _update_brawl_visuals(delta: float) -> void:
+	for id: int in _shot_views:
+		var n := _shot_views[id] as Node3D
+		if n != null:
+			n.global_position += (n.get_meta("dir") as Vector3) * shot_speed * delta
+	for c in bugs_root.get_children():
+		var b := c as BaseBug
+		if b == null:
+			continue
+		var tag := b.get_node_or_null("Hearts") as Label3D
+		if tag == null:
+			tag = Label3D.new()
+			tag.name = "Hearts"
+			tag.font = UiStyle.font()
+			tag.font_size = 44
+			tag.outline_size = 10
+			tag.outline_modulate = UiStyle.OUTLINE
+			tag.pixel_size = 0.005
+			tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			tag.no_depth_test = true
+			tag.position = Vector3(0, 1.75, 0)
+			tag.modulate = Color(1.0, 0.38, 0.42)
+			b.add_child(tag)
+		var hearts := ceili(float(_hp.get(b.player_id, max_hp)) / max_hp * 5.0)
+		tag.text = "♥".repeat(hearts) + "♡".repeat(5 - hearts)
+		tag.visible = not b.is_out
+
+
 # --- Камера ---------------------------------------------------------------------
 
 func _update_camera(delta: float) -> void:
@@ -459,8 +682,8 @@ func _update_camera(delta: float) -> void:
 	var spread := 0.0
 	for b in alive:
 		spread = maxf(spread, b.global_position.distance_to(center))
-	_cam_target = _cam_target.lerp(center * 0.35, 1.0 - exp(-2.0 * delta))
-	var zoom := clampf(1.18 + spread / 26.0, 1.18, 1.4)
+	_cam_target = _cam_target.lerp(camera_focus(center, alive), 1.0 - exp(-2.0 * delta))
+	var zoom := camera_zoom(spread)
 	_shake = move_toward(_shake, 0.0, delta * 2.5)
 	var jitter := Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * _shake * 0.4
 	camera.position = _cam_target + camera_offset * zoom + jitter

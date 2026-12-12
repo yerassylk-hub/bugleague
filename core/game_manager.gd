@@ -27,11 +27,16 @@ const ARENAS: Array[String] = [
 	"res://arenas/frozen_puddle/frozen_puddle.tscn",
 ]
 ## Режимы игры: id -> название и подсказка (показываются в меню и в HUD).
-const MODE_IDS: Array[String] = ["classic", "shrink", "king"]
+const MODE_IDS: Array[String] = ["classic", "brawl", "soccer", "race", "king", "shrink"]
 const MODES: Dictionary = {
 	"classic": {"name": "CLASSIC", "hint": "Knock everyone off. Last bug standing wins."},
 	"shrink": {"name": "SHRINKING ARENA", "hint": "The floor shrinks every second. Don't get squeezed out!"},
 	"king": {"name": "KING OF THE HILL", "hint": "Stand alone in the glowing circle. Falling off only costs you time."},
+	"brawl": {"name": "BUG BRAWL", "hint": "ATTACK shoots seeds. Drain all 5 hearts or knock them off. Last bug standing wins."},
+	"soccer": {"name": "BUG BALL", "hint": "Red (P1, P3) vs Blue (P2, P4). Push or kick the ball with ATTACK. First to 3 goals!",
+		"arenas": ["res://arenas/pitch/pitch.tscn"]},
+	"race": {"name": "SUNFLOWER CLIMB", "hint": "Race up the stem to the flower. Dodge the leaves, mind the gaps. Falling sends you back to the last flag.",
+		"arenas": ["res://arenas/sunflower_climb/sunflower_climb.tscn"]},
 }
 
 var online: bool = false
@@ -426,11 +431,11 @@ func mode_hint() -> String:
 
 
 func _pick_arena() -> String:
-	if forced_arena != "":
+	if forced_arena != "" and not MODES[mode].has("arenas"):
 		for a in ARENAS:
 			if forced_arena in a:
 				return a
-	var pool := ARENAS.duplicate()
+	var pool: Array = MODES[mode].get("arenas", ARENAS).duplicate()
 	if pool.size() > 1:
 		pool.erase(current_arena)
 	return pool.pick_random()

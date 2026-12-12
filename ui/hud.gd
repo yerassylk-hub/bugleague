@@ -17,6 +17,9 @@ var _mode_panel: PanelContainer
 var _mode_title: Label
 var _mode_hint: Label
 var _progress: Dictionary = {}
+var _score_panel: PanelContainer
+var _score_a: Label
+var _score_b: Label
 
 
 func _ready() -> void:
@@ -52,6 +55,27 @@ func _ready() -> void:
 	_timer.label_settings.font = UiStyle.title_font()
 	_timer.custom_minimum_size.x = 110
 	_timer_panel.add_child(_timer)
+
+	# Табло футбола: «2 : 1» в цветах команд (скрыто в остальных режимах).
+	_score_panel = PanelContainer.new()
+	var sp := UiStyle.panel(100)
+	sp.content_margin_left = 26
+	sp.content_margin_right = 26
+	sp.content_margin_top = 0
+	sp.content_margin_bottom = 4
+	_score_panel.add_theme_stylebox_override("panel", sp)
+	_score_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_score_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_score_panel.visible = false
+	top.add_child(_score_panel)
+	var sh := HBoxContainer.new()
+	sh.add_theme_constant_override("separation", 16)
+	_score_panel.add_child(sh)
+	_score_a = UiStyle.title("0", 46)
+	_score_b = UiStyle.title("0", 46)
+	sh.add_child(_score_a)
+	sh.add_child(UiStyle.title(":", 40, UiStyle.MUTED))
+	sh.add_child(_score_b)
 
 	# Плашка режима — слева сверху.
 	_mode_panel = PanelContainer.new()
@@ -125,6 +149,20 @@ func set_progress(progress: Dictionary) -> void:
 			bar.value = float(progress[pid])
 
 
+## Счёт футбола.
+func set_scoreline(a: int, b: int, color_a: Color, color_b: Color) -> void:
+	_score_panel.visible = true
+	for pair: Array in [[_score_a, a, color_a], [_score_b, b, color_b]]:
+		var l := pair[0] as Label
+		var changed := l.text != str(pair[1])
+		l.text = str(pair[1])
+		l.label_settings.font_color = pair[2]
+		if changed:
+			l.pivot_offset = l.size / 2.0
+			l.scale = Vector2(1.6, 1.6)
+			create_tween().tween_property(l, "scale", Vector2.ONE, 0.4).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+
+
 func show_banner(text: String, color: Color, long: bool = false) -> void:
 	_banner.text = text
 	_banner.label_settings.font_color = color
@@ -165,7 +203,7 @@ func _rebuild() -> void:
 	var ids: Array = GameManager.players.keys()
 	ids.sort()
 	var me := GameManager.my_player_id() if GameManager.online else 0
-	var king := GameManager.mode == "king"
+	var king := GameManager.mode in ["king", "race", "brawl"]
 	for pid: int in ids:
 		var info: Dictionary = GameManager.players[pid]
 		var color := GameManager.player_color(pid)
