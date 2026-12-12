@@ -267,20 +267,21 @@ func _build_world() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
-	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = Color(0.42, 0.56, 0.7)
-	sm.sky_horizon_color = Color(0.82, 0.8, 0.72)
-	sm.ground_horizon_color = Color(0.6, 0.62, 0.5)
-	sm.ground_bottom_color = Color(0.3, 0.36, 0.28)
+	# Рисованное небо с облаками (art/shaders/painted_sky.gdshader).
+	var sm := ShaderMaterial.new()
+	sm.shader = preload("res://art/shaders/painted_sky.gdshader")
+	sm.set_shader_parameter("top_color", Color(0.17, 0.43, 0.85))
+	sm.set_shader_parameter("horizon_color", Color(0.7, 0.88, 0.97))
+	sm.set_shader_parameter("ground_color", Color(0.3, 0.45, 0.3))
 	sky.sky_material = sm
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.55, 0.6, 0.68)
+	env.ambient_light_color = Color(0.5, 0.6, 0.78)
 	env.ambient_light_energy = 0.55
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_exposure = 0.95
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.78, 0.78, 0.7)
+	env.fog_light_color = Color(0.66, 0.82, 0.95)  # голубая дымка вдали
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_depth_begin = 16.0
 	env.fog_depth_end = 60.0
@@ -303,10 +304,11 @@ func _build_world() -> void:
 	add_child(cam)
 	cam.position = Vector3(0, 2.4, 10.0)
 	cam.look_at(Vector3(0, 0.75, 0))
+	WindFx.add_to(self, Vector3(30.0, 4.0, 16.0), Vector3(0, 2.2, -4.0))  # лепестки на ветру
 
 	var ground := PlaneMesh.new()
 	ground.size = Vector2(140, 140)
-	Decor.mesh(self, ground, Color(0.36, 0.5, 0.3), Vector3(0, -0.3, 0), Vector3.ONE, Vector3.ZERO, 0.0, false)
+	Decor.mesh(self, ground, Color(0.36, 0.6, 0.28), Vector3(0, -0.3, 0), Vector3.ONE, Vector3.ZERO, 0.0, false)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 3
 	for i in 34:
