@@ -9,6 +9,8 @@ signal network_error(message: String)
 signal scores_changed
 ## Игрок отключился во время игры.
 signal peer_left(player_id: int)
+## Изменился статус открытия порта на роутере (UPnP) — см. upnp_state.
+signal upnp_changed
 
 const PORT: int = 7777
 const MAX_PLAYERS: int = 4
@@ -29,6 +31,14 @@ var _ready_peers: Array[int] = []
 ## На хосте: последний ввод каждого клиента (peer -> {dir, attack, ability}).
 var _remote_inputs: Dictionary = {}
 var _autostart_at: int = 0
+
+## Открытие порта на роутере хоста (UPnP), чтобы подключались не только из той же Wi‑Fi.
+## "" — не пробовали, "working" — ищем роутер, "ok" — открыто, "failed" — не вышло, "cgnat" — провайдер не даёт.
+var upnp_state: String = ""
+## Внешний IP хоста — его вводят друзья из другого интернета.
+var public_ip: String = ""
+var _upnp: UPNP
+var _upnp_thread: Thread
 
 
 func _ready() -> void:
@@ -67,6 +77,7 @@ func host_game() -> Error:
 	online = true
 	players[1] = {"peer": 1, "bug": BugCatalog.IDS[0]}
 	lobby_changed.emit()
+	_open_router_port()
 	return OK
 
 
@@ -94,6 +105,78 @@ func leave_game() -> void:
 	scores.clear()
 	_ready_peers.clear()
 	_remote_inputs.clear()
+	_close_router_port()
+
+
+# --- Порт на роутере (UPnP) ------------------------------------------------------------
+
+func _open_router_port() -> void:
+	if _upnp_thread != null:
+		return
+	upnp_state = "working"
+	public_ip = ""
+	upnp_changed.emit()
+	_upnp_thread = Thread.new()
+	_upnp_thread.start(_upnp_worker)
+
+
+## В отдельном потоке: поиск роутера занимает пару секунд, игра не должна замирать.
+func _upnp_worker() -> void:
+	var upnp := UPNP.new()
+	var ip := ""
+	var err := upnp.discover(2000, 2, "InternetGatewayDevice")
+	var gw := upnp.get_gateway()
+	if err == UPNP.UPNP_RESULT_SUCCESS and gw != null and gw.is_valid_gateway():
+		if upnp.add_port_mapping(PORT, PORT, "Bug League", "UDP", 0) == UPNP.UPNP_RESULT_SUCCESS:
+			ip = upnp.query_external_address()
+		else:
+			upnp = null
+	else:
+		upnp = null
+	_upnp_done.call_deferred(upnp, ip)
+
+
+func _upnp_done(upnp: UPNP, ip: String) -> void:
+	_upnp_thread.wait_to_finish()
+	_upnp_thread = null
+	if not online or not multiplayer.is_server():
+		# Пока искали роутер, хост уже вышел — закрываем порт обратно.
+		if upnp != null:
+			upnp.delete_port_mapping(PORT, "UDP")
+		return
+	_upnp = upnp
+	public_ip = ip
+	if upnp == null or ip == "":
+		upnp_state = "failed"
+	elif _is_private(ip):
+		upnp_state = "cgnat"  # роутер сам за чужим роутером провайдера
+	else:
+		upnp_state = "ok"
+	upnp_changed.emit()
+
+
+func _close_router_port() -> void:
+	if _upnp != null:
+		_upnp.delete_port_mapping(PORT, "UDP")
+		_upnp = null
+	upnp_state = ""
+	public_ip = ""
+
+
+static func _is_private(ip: String) -> bool:
+	var p := ip.split(".")
+	if p.size() != 4:
+		return true
+	var a := p[0].to_int()
+	var b := p[1].to_int()
+	return a == 10 or a == 127 or (a == 172 and b >= 16 and b <= 31) or (a == 192 and b == 168) \
+		or (a == 100 and b >= 64 and b <= 127)
+
+
+func _exit_tree() -> void:
+	if _upnp_thread != null:
+		_upnp_thread.wait_to_finish()
+	_close_router_port()
 
 
 func leave_to_menu() -> void:
