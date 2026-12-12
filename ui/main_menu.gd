@@ -48,6 +48,8 @@ func _ready() -> void:
 	if GameManager.online:
 		_state = "lobby"
 	_refresh()
+	if not GameManager.online:
+		HowToPlay.show_if_first(self)  # короткое обучение при первом запуске (ui/how_to_play)
 
 
 func _process(delta: float) -> void:
@@ -473,6 +475,9 @@ func _build_ui() -> void:
 	lan_btn.tooltip_text = "Host by IP: for the same Wi‑Fi (friends type your IP in the code box)"
 	lan_btn.pressed.connect(_on_host)
 	_home_bar.add_child(lan_btn)
+	var help_btn := UiStyle.button("HOW TO PLAY", UiStyle.STONE, 24)
+	help_btn.pressed.connect(func() -> void: HowToPlay.open(self))
+	_home_bar.add_child(help_btn)
 	var quit_btn := UiStyle.button("QUIT", UiStyle.STONE, 24)
 	quit_btn.pressed.connect(func() -> void: get_tree().quit())
 	_home_bar.add_child(quit_btn)
