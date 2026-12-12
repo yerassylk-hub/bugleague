@@ -220,6 +220,13 @@ func flutter(speed: float, amount: float, rest: float = 0.15) -> void:
 ## Вызывается жуком после build_model(): тень, кольцо игрока, звёздочки, пыль.
 func finish() -> void:
 	var r := bug.body_radius if bug != null else 0.6
+	# Мелкие детали (зрачки, блики, кончики усов и лапок) тень не отбрасывают: на полу её не видно,
+	# а каждая тень — лишние проходы отрисовки (4 жука × ~40 деталей).
+	for n: Node in pivot.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		var size := mi.get_aabb().size * mi.global_transform.basis.get_scale()
+		if maxf(size.x, maxf(size.y, size.z)) < 0.22:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	pivot.position.y = center_y
 	# Мягкая тень-пятно.
 	var sh := MeshInstance3D.new()
