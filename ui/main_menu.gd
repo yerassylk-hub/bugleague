@@ -118,7 +118,11 @@ func _on_count(step: int) -> void:
 
 func _on_start() -> void:
 	if GameManager.players.size() >= (1 if GameManager.online else 2):
-		GameManager.start_game()
+		if GameManager.online:
+			GameManager.start_game()
+		else:
+			# На одном ПК — сначала экран выбора жуков (ui/bug_select), бой стартует оттуда.
+			get_tree().change_scene_to_file("res://ui/bug_select/bug_select.tscn")
 
 
 func _on_mode(step: int) -> void:

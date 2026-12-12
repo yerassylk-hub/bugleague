@@ -18,6 +18,7 @@ const STONE := Color(0.32, 0.37, 0.36)
 const FONT_NAMES: Array[String] = ["Fredoka", "Nunito", "Baloo 2", "Arial Rounded MT Bold", "Avenir Next", "Segoe UI", "Arial"]
 const TITLE_FONT_NAMES: Array[String] = ["Fredoka", "Lilita One", "Arial Rounded MT Bold", "Futura", "Arial Black", "Arial"]
 const CUSTOM_FONT: String = "res://art/fonts/ui.ttf"
+const SYMBOL_FONT_NAMES: Array[String] = ["Segoe UI Symbol", "Segoe UI", "Apple Symbols", "Noto Sans Symbols 2", "DejaVu Sans", "Arial Unicode MS", "Arial"]
 const CUSTOM_TITLE_FONT: String = "res://art/fonts/title.ttf"
 
 static var _font: Font
@@ -42,6 +43,12 @@ static func _make_font(custom: String, names: Array[String], weight: int, spacin
 	var base: Font
 	if ResourceLoader.exists(custom):
 		base = load(custom)
+		# В своём шрифте нет значков (★ ✓ ◀ ▶ ♛ ‹ ›): берём их из системного.
+		var symbols := SystemFont.new()
+		symbols.font_names = PackedStringArray(SYMBOL_FONT_NAMES)
+		symbols.font_weight = weight
+		var fb: Array[Font] = [symbols]
+		base.fallbacks = fb
 	else:
 		var sf := SystemFont.new()
 		sf.font_names = PackedStringArray(names)
