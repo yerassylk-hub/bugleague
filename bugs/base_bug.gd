@@ -44,7 +44,11 @@ const PLAYER_COLORS: Array[Color] = [
 @export var reference_mass: float = 1.0
 ## На сколько секунд быстрее встаёт за каждое нажатие атаки.
 @export var mash_bonus: float = 0.12
-@export var flipped_linear_damp: float = 1.0
+## Торможение на спине: жук скользит по панцирю, но не улетает через всю арену от одного удара.
+@export var flipped_linear_damp: float = 2.5
+## Сколько секунд после того, как встал, жука нельзя снова перевернуть
+## (иначе соперник переворачивает его раз за разом, и он не успевает ничего сделать).
+@export var get_up_grace: float = 0.6
 
 @export_group("Суперсила")
 @export var ability_cooldown: float = 4.0
@@ -68,6 +72,7 @@ var _attack_timer: float = 0.0
 var _ability_timer: float = 0.0
 var _flip_timer: float = 0.0
 var _stun_timer: float = 0.0
+var _grace_timer: float = 0.0
 var _normal_linear_damp: float = 0.0
 
 
@@ -116,6 +121,7 @@ func _physics_process(delta: float) -> void:
 	_attack_timer = maxf(_attack_timer - delta, 0.0)
 	_ability_timer = maxf(_ability_timer - delta, 0.0)
 	_stun_timer = maxf(_stun_timer - delta, 0.0)
+	_grace_timer = maxf(_grace_timer - delta, 0.0)
 	if is_out:
 		return
 
@@ -169,7 +175,7 @@ func push(direction: Vector3, force: float) -> void:
 
 ## Перевернуть на спину. Встаёт сам через get_up_time × (масса / reference_mass).
 func flip_over() -> void:
-	if is_flipped or is_out:
+	if is_flipped or is_out or _grace_timer > 0.0:
 		return
 	is_flipped = true
 	_flip_timer = get_up_time * mass / reference_mass
@@ -333,6 +339,7 @@ func _try_attack() -> void:
 func _get_up() -> void:
 	is_flipped = false
 	linear_damp = _normal_linear_damp
+	_grace_timer = get_up_grace
 	got_up.emit(player_id)
 
 
