@@ -537,6 +537,7 @@ func _update_camera(delta: float) -> void:
 # --- Помощники для арен -----------------------------------------------------------
 
 const VIGNETTE_SHADER: Shader = preload("res://art/shaders/vignette.gdshader")
+const PAINTED_SKY: Shader = preload("res://art/shaders/painted_sky.gdshader")
 
 
 ## Мягкое затемнение по краям экрана (фокус на арене).
@@ -558,11 +559,12 @@ func make_environment(top: Color, horizon: Color, ground: Color, ambient: Color,
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
-	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = top
-	sm.sky_horizon_color = horizon
-	sm.ground_horizon_color = horizon.lerp(ground, 0.5)
-	sm.ground_bottom_color = ground
+	# Рисованное небо (art/shaders/painted_sky.gdshader): цвета арены, чуть насыщеннее.
+	var sm := ShaderMaterial.new()
+	sm.shader = PAINTED_SKY
+	sm.set_shader_parameter("top_color", Color.from_hsv(top.h, minf(top.s * 1.25, 1.0), top.v))
+	sm.set_shader_parameter("horizon_color", horizon)
+	sm.set_shader_parameter("ground_color", ground)
 	sky.sky_material = sm
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -592,6 +594,7 @@ func make_environment(top: Color, horizon: Color, ground: Color, ambient: Color,
 	sun.shadow_blur = 1.5
 	sun.directional_shadow_max_distance = 40.0
 	add_vignette()
+	WindFx.add_to(self, Vector3(34.0, 5.0, 28.0), Vector3(0, 2.0, 0))  # лепестки и штрихи ветра
 
 
 ## Плоский цилиндр (диск) — основа для полов.
