@@ -37,8 +37,11 @@ func _ready() -> void:
 	_build_ui()
 	GameManager.lobby_changed.connect(_refresh)
 	GameManager.network_error.connect(_on_network_error)
+	GameManager.upnp_changed.connect(_refresh)
 	_set_status(GameManager.last_error)
 	GameManager.last_error = ""
+	if GameManager.online:
+		_state = "lobby"
 	_refresh()
 
 
@@ -121,6 +124,8 @@ func _set_status(text: String) -> void:
 
 
 func _refresh() -> void:
+	if GameManager.online and _state == "home":
+		_state = "lobby"
 	var home := _state == "home"
 	_home_bar.get_parent().visible = home
 	_setup_bar.get_parent().visible = not home
@@ -155,7 +160,7 @@ func _refresh() -> void:
 	_start_btn.visible = _state == "local" or (GameManager.online and multiplayer.is_server())
 	if _state == "lobby":
 		if multiplayer.is_server():
-			_set_status("You're hosting · friends on the same Wi‑Fi join with IP  %s    ·    %d/4 players" % [_local_ip(), GameManager.players.size()])
+			_set_status(_host_status())
 		elif me == 0:
 			_set_status("Connecting to %s ..." % _join_ip)
 		else:
@@ -180,11 +185,38 @@ func _show_bug(slot: int, bug_id: String) -> void:
 	bug.model.play("spawn")
 
 
+func _host_status() -> String:
+	var lines: Array[String] = ["You're hosting  ·  %d/4 players" % GameManager.players.size()]
+	match GameManager.upnp_state:
+		"working":
+			lines.append("Opening your router for online play...")
+		"ok":
+			lines.append("Friends anywhere join with:  %s" % GameManager.public_ip)
+		"cgnat":
+			lines.append("Your internet provider blocks direct joins from outside — only same Wi‑Fi or VPN.")
+		"failed":
+			lines.append("Router didn't open the port (UPnP off?) — only same Wi‑Fi or VPN can join.")
+	lines.append("Same Wi‑Fi:  %s" % _local_ip())
+	var vpn := _vpn_ip()
+	if vpn != "":
+		lines.append("Tailscale / VPN:  %s" % vpn)
+	return "\n".join(lines)
+
+
 func _local_ip() -> String:
 	for a in IP.get_local_addresses():
 		if a.begins_with("192.168.") or a.begins_with("10.") or a.begins_with("172."):
 			return a
 	return "127.0.0.1"
+
+
+## Адрес Tailscale (100.64–100.127.x.x), если он есть.
+func _vpn_ip() -> String:
+	for a in IP.get_local_addresses():
+		var p := a.split(".")
+		if p.size() == 4 and p[0] == "100" and p[1].to_int() >= 64 and p[1].to_int() <= 127:
+			return a
+	return ""
 
 
 # --- 3D-сцена ---------------------------------------------------------------------
