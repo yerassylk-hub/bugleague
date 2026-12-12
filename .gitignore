@@ -1,0 +1,13 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+
+# Экспортированные сборки
+/build/
+*.exe
+*.pck
+*.zip
+
+# Системный мусор
+.DS_Store
+Thumbs.db

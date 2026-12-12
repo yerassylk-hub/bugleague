@@ -1,0 +1,26 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://bugs/rhino_beetle/rhino_beetle.gd" id="1_rhino"]
+
+[sub_resource type="PhysicsMaterial" id="PhysicsMaterial_shell"]
+friction = 0.2
+bounce = 0.35
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_body"]
+radius = 34.0
+
+[node name="RhinoBeetle" type="RigidBody2D"]
+mass = 1.6
+physics_material_override = SubResource("PhysicsMaterial_shell")
+gravity_scale = 0.0
+linear_damp = 4.0
+angular_damp = 6.0
+script = ExtResource("1_rhino")
+shell_color = Color(0.85, 0.3, 0.2, 1)
+body_radius = 34.0
+move_force = 4200.0
+max_speed = 340.0
+reference_mass = 1.0
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("CircleShape2D_body")

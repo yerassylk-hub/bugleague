@@ -1,0 +1,37 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://arenas/test_arena/test_arena.gd" id="1_arena"]
+[ext_resource type="PackedScene" path="res://bugs/rhino_beetle/rhino_beetle.tscn" id="2_rhino"]
+[ext_resource type="PackedScene" path="res://ui/hud.tscn" id="3_hud"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_bounds"]
+radius = 440.0
+
+[node name="TestArena" type="Node2D" groups=["arena"]]
+script = ExtResource("1_arena")
+bug_scenes = Array[PackedScene]([ExtResource("2_rhino")])
+
+[node name="Bounds" type="Area2D" parent="."]
+position = Vector2(960, 540)
+monitorable = false
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Bounds"]
+shape = SubResource("CircleShape2D_bounds")
+
+[node name="SpawnPoints" type="Node2D" parent="."]
+
+[node name="Spawn1" type="Marker2D" parent="SpawnPoints" groups=["spawn_points"]]
+position = Vector2(700, 540)
+
+[node name="Spawn2" type="Marker2D" parent="SpawnPoints" groups=["spawn_points"]]
+position = Vector2(1220, 540)
+
+[node name="Spawn3" type="Marker2D" parent="SpawnPoints" groups=["spawn_points"]]
+position = Vector2(960, 280)
+
+[node name="Spawn4" type="Marker2D" parent="SpawnPoints" groups=["spawn_points"]]
+position = Vector2(960, 800)
+
+[node name="Bugs" type="Node2D" parent="."]
+
+[node name="HUD" parent="." instance=ExtResource("3_hud")]
