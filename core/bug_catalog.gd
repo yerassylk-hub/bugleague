@@ -1,7 +1,7 @@
 class_name BugCatalog
 ## Список жуков. Новый жук = новая строка здесь + папка в bugs/.
 
-const IDS: Array[String] = ["rhino_beetle", "mantis", "ant", "firefly"]
+const IDS: Array[String] = ["rhino_beetle", "mantis", "ant", "firefly", "dragonfly"]
 
 const INFO: Dictionary = {
 	"rhino_beetle": {
@@ -23,6 +23,11 @@ const INFO: Dictionary = {
 		"name": "Firefly",
 		"desc": "Tricky. FLASH: blinds everyone nearby and knocks them back.",
 		"scene": "res://bugs/firefly/firefly.tscn",
+	},
+	"dragonfly": {
+		"name": "Dragonfly",
+		"desc": "Light and hovering. GUST: a wing blast that blows away everyone in front.",
+		"scene": "res://bugs/dragonfly/dragonfly.tscn",
 	},
 }
 
