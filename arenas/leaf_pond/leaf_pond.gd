@@ -100,11 +100,11 @@ func _start_round() -> void:
 	for n in range(countdown_from, 0, -1):
 		if not is_inside_tree():
 			return
-		_announce.rpc(str(n), Color.WHITE, false)
+		_announce.rpc(str(n), UiStyle.CREAM, false)
 		await get_tree().create_timer(0.75).timeout
 	if not is_inside_tree():
 		return
-	_announce.rpc("БОЙ!", Color(1, 0.85, 0.2), false)
+	_announce.rpc("FIGHT!", UiStyle.ACCENT, false)
 	_set_controls(true)
 	_fighting = true
 
@@ -173,9 +173,9 @@ func _show_timer(seconds: int) -> void:
 @rpc("authority", "call_local", "reliable")
 func _round_over(winner: int, timed_out: bool) -> void:
 	if winner == 0:
-		hud.show_banner("ВРЕМЯ ВЫШЛО!\nНИЧЬЯ" if timed_out else "НИЧЬЯ!", Color(0.85, 0.9, 1.0), true)
+		hud.show_banner("TIME'S UP!\nDRAW" if timed_out else "DRAW!", UiStyle.CREAM, true)
 		return
-	hud.show_banner("ИГРОК %d\nПОБЕДИЛ!" % winner, GameManager.player_color(winner), true)
+	hud.show_banner("PLAYER %d\nWINS!" % winner, GameManager.player_color(winner), true)
 	var b := bugs_root.get_node_or_null("Bug%d" % winner) as BaseBug
 	if b != null:
 		b.model.play("victory")
@@ -221,7 +221,7 @@ func _build_world() -> void:
 	env.ambient_light_color = Color(0.55, 0.62, 0.75)
 	env.ambient_light_energy = 0.55
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 0.9
+	env.tonemap_exposure = 0.8
 	env.glow_enabled = true
 	env.glow_intensity = 0.3
 	env.glow_hdr_threshold = 1.2
@@ -250,8 +250,8 @@ func _build_world() -> void:
 	var leaf := Node3D.new()
 	leaf.name = "Leaf"
 	add_child(leaf)
-	var green := Color(0.36, 0.72, 0.26)
-	var vein := Color(0.5, 0.84, 0.36)
+	var green := Color(0.4, 0.62, 0.3)
+	var vein := Color(0.5, 0.72, 0.38)
 	var top := CylinderMesh.new()
 	top.top_radius = leaf_radius + 0.25
 	top.bottom_radius = leaf_radius
