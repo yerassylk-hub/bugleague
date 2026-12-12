@@ -511,6 +511,15 @@ func make_environment(top: Color, horizon: Color, ground: Color, ambient: Color,
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 1.1
 	env.adjustment_contrast = 1.05
+	# Forward+: мягкие тени в щелях и под жуками, отражённый цветной свет.
+	env.ssao_enabled = true
+	env.ssao_radius = 1.4
+	env.ssao_intensity = 1.6
+	env.ssao_power = 1.4
+	env.ssao_detail = 0.6
+	env.ssil_enabled = true
+	env.ssil_radius = 4.0
+	env.ssil_intensity = 0.6
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
