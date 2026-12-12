@@ -71,6 +71,7 @@ res://
 - Скрипт арены — `extends ArenaBase` (`arenas/arena_base.gd`): там раунды, режимы, камера, виньетка. Арена только строит мир в `build_world()` и кладёт пол в `floor_node` (его сжимает режим SHRINK). По желанию: `is_on_floor(pos)` для некруглого пола, `arena_physics(bug, delta)` для особой физики пола (только сервер), `animate_world(delta)` для декора.
 - Новая арена = папка `arenas/<id>/` (сцена по образцу `stump.tscn` + скрипт) и строка в `GameManager.ARENAS`. Каждый раунд выпадает случайная арена (не та же подряд).
 - Режимы — `GameManager.MODES`: `classic` (последний на арене), `shrink` (пол сжимается), `king` (стоять одному в круге 12 с; после вылета — респаун). Тест: `Godot --path . -- --local=4 --demo --map=stump --mode=king`.
+- Баланс ботами без окна: `GODOT=/путь/к/Godot tools/qa/balance.sh` — все пары жуков на всех аренах, процент побед (норма 40–60%). Меняете числа жуков — прогоните.
 
 Угроза:
 - Корень с группой `hazard`, метод `func activate() -> void`.
