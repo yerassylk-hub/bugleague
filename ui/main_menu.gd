@@ -70,6 +70,14 @@ func _on_local() -> void:
 	_refresh()
 
 
+func _on_host_room() -> void:
+	if GameManager.host_room() != OK:
+		_set_status("Couldn't start an online room.")
+		return
+	_state = "lobby"
+	_refresh()
+
+
 func _on_host() -> void:
 	if GameManager.host_game() != OK:
 		_set_status("Couldn't host a game. Is port %d already in use?" % GameManager.PORT)
@@ -81,8 +89,12 @@ func _on_host() -> void:
 func _on_join() -> void:
 	_join_ip = _ip.text.strip_edges()
 	if _join_ip == "":
-		_join_ip = "127.0.0.1"
-	if GameManager.join_game(_join_ip) != OK:
+		_set_status("Type the room code your friend sees on their screen.")
+		return
+	# Код комнаты — буквы; IP (для игры в одной Wi‑Fi) — с точками.
+	var is_ip := "." in _join_ip or ":" in _join_ip
+	var err := GameManager.join_game(_join_ip) if is_ip else GameManager.join_room(_join_ip)
+	if err != OK:
 		_set_status("Invalid address: %s" % _join_ip)
 		return
 	_state = "lobby"
@@ -159,10 +171,15 @@ func _refresh() -> void:
 	_count_box.visible = _state == "local"
 	_start_btn.visible = _state == "local" or (GameManager.online and multiplayer.is_server())
 	if _state == "lobby":
-		if multiplayer.is_server():
+		if GameManager.is_relay() and multiplayer.is_server():
+			if GameManager.room_code == "":
+				_set_status("Creating a room...\n(the first time the server wakes up, it can take up to a minute)")
+			else:
+				_set_status("ROOM CODE:  %s\nFriends type it and press JOIN  ·  %d/4 players" % [GameManager.room_code, GameManager.players.size()])
+		elif multiplayer.is_server():
 			_set_status(_host_status())
 		elif me == 0:
-			_set_status("Connecting to %s ..." % _join_ip)
+			_set_status("Joining %s ...\n(the first time the server wakes up, it can take up to a minute)" % _join_ip)
 		else:
 			_set_status("Connected! Pick your bug — the host starts the match.")
 
@@ -398,12 +415,12 @@ func _build_ui() -> void:
 	var local_btn := UiStyle.button("PLAY LOCAL", UiStyle.ACCENT, 30)
 	local_btn.pressed.connect(_on_local)
 	_home_bar.add_child(local_btn)
-	var host_btn := UiStyle.button("HOST ONLINE", UiStyle.SLATE, 30)
-	host_btn.pressed.connect(_on_host)
+	var host_btn := UiStyle.button("CREATE ROOM", UiStyle.SLATE, 30)
+	host_btn.pressed.connect(_on_host_room)
 	_home_bar.add_child(host_btn)
 	_ip = LineEdit.new()
-	_ip.placeholder_text = "Friend's IP, e.g. 192.168.1.5"
-	_ip.custom_minimum_size.x = 380
+	_ip.placeholder_text = "Room code"
+	_ip.custom_minimum_size.x = 240
 	_ip.add_theme_font_override("font", UiStyle.font())
 	_ip.add_theme_font_size_override("font_size", 24)
 	_ip.add_theme_stylebox_override("normal", UiStyle.box(Color(UiStyle.CREAM, 0.95), 14, 0))
@@ -416,6 +433,10 @@ func _build_ui() -> void:
 	var join_btn := UiStyle.button("JOIN", UiStyle.SAGE, 30)
 	join_btn.pressed.connect(_on_join)
 	_home_bar.add_child(join_btn)
+	var lan_btn := UiStyle.button("LAN", UiStyle.STONE, 24)
+	lan_btn.tooltip_text = "Host by IP: for the same Wi‑Fi (friends type your IP in the code box)"
+	lan_btn.pressed.connect(_on_host)
+	_home_bar.add_child(lan_btn)
 	var quit_btn := UiStyle.button("QUIT", UiStyle.STONE, 24)
 	quit_btn.pressed.connect(func() -> void: get_tree().quit())
 	_home_bar.add_child(quit_btn)

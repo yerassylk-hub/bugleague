@@ -13,6 +13,9 @@ signal peer_left(player_id: int)
 signal upnp_changed
 
 const PORT: int = 7777
+## Сервер-посредник для игры по коду комнаты (server/relay.js, размещён на Render).
+## Если Render выдал другой адрес — поменяйте здесь (https://... -> wss://...).
+const RELAY_URL: String = "wss://bugleague-relay.onrender.com"
 const MAX_PLAYERS: int = 4
 const MENU_SCENE: String = "res://ui/main_menu.tscn"
 const ARENA_SCENE: String = "res://arenas/leaf_pond/leaf_pond.tscn"
@@ -31,6 +34,10 @@ var _ready_peers: Array[int] = []
 ## На хосте: последний ввод каждого клиента (peer -> {dir, attack, ability}).
 var _remote_inputs: Dictionary = {}
 var _autostart_at: int = 0
+## Код комнаты, когда играем через сервер-посредник.
+var room_code: String = ""
+var _relay_url: String = RELAY_URL
+var _wanted_room: String = ""
 
 ## Открытие порта на роутере хоста (UPnP), чтобы подключались не только из той же Wi‑Fi.
 ## "" — не пробовали, "working" — ищем роутер, "ok" — открыто, "failed" — не вышло, "cgnat" — провайдер не даёт.
@@ -81,6 +88,53 @@ func host_game() -> Error:
 	return OK
 
 
+## Онлайн по коду комнаты: создать комнату на сервере-посреднике.
+func host_room() -> Error:
+	leave_game()
+	var peer := RelayPeer.new()
+	var err := peer.host(_relay_url, _wanted_room)
+	if err != OK:
+		return err
+	peer.room_ready.connect(_on_room_ready)
+	multiplayer.multiplayer_peer = peer
+	online = true
+	players[1] = {"peer": 1, "bug": BugCatalog.IDS[0]}
+	lobby_changed.emit()
+	return OK
+
+
+## Онлайн по коду комнаты: войти в комнату друга.
+func join_room(code: String) -> Error:
+	leave_game()
+	var peer := RelayPeer.new()
+	var err := peer.join(_relay_url, code)
+	if err != OK:
+		return err
+	room_code = code.strip_edges().to_upper()
+	multiplayer.multiplayer_peer = peer
+	online = true
+	lobby_changed.emit()
+	return OK
+
+
+func _on_room_ready(code: String) -> void:
+	room_code = code
+	lobby_changed.emit()
+	if _autostart_at == 1:
+		start_game()
+
+
+func is_relay() -> bool:
+	return multiplayer.multiplayer_peer is RelayPeer
+
+
+## Хост теряет связь с сервером-посредником — Godot сам об этом не сообщает, следим здесь.
+func _process(_delta: float) -> void:
+	var rp := multiplayer.multiplayer_peer as RelayPeer
+	if rp != null and multiplayer.is_server() and rp.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
+		_on_failed(rp.error_text if rp.error_text != "" else "Lost connection to the game server.")
+
+
 func join_game(address: String) -> Error:
 	leave_game()
 	var peer := ENetMultiplayerPeer.new()
@@ -101,6 +155,7 @@ func leave_game() -> void:
 		old.close()
 	online = false
 	in_game = false
+	room_code = ""
 	players.clear()
 	scores.clear()
 	_ready_peers.clear()
@@ -262,6 +317,9 @@ func _on_peer_disconnected(id: int) -> void:
 
 
 func _on_failed(message: String) -> void:
+	var rp := multiplayer.multiplayer_peer as RelayPeer
+	if rp != null and rp.error_text != "":
+		message = rp.error_text
 	last_error = message
 	leave_game()
 	network_error.emit(message)
@@ -369,7 +427,8 @@ func _sync_scores(s: Dictionary) -> void:
 
 
 # --- Запуск из командной строки (для тестов) --------------------------------------
-# Godot --path . -- --local[=N] | --host | --join=IP   [--demo] [--autostart=N] [--shot=файл.png@сек]
+# Godot --path . -- --local[=N] | --host | --join=IP | --host-room[=КОД] | --join-room=КОД
+#   [--relay=ws://...] [--demo] [--autostart=N] [--shot=файл.png@сек]
 
 func _handle_cmdline() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -380,6 +439,8 @@ func _handle_cmdline() -> void:
 			_autostart_at = a.get_slice("=", 1).to_int()
 		elif a.begins_with("--shot="):
 			_take_screenshot(a.get_slice("=", 1))
+		elif a.begins_with("--relay="):
+			_relay_url = a.get_slice("=", 1)
 	for a in args:
 		if a.begins_with("--local"):
 			setup_local(a.get_slice("=", 1).to_int() if "=" in a else 2)
@@ -390,6 +451,11 @@ func _handle_cmdline() -> void:
 				start_game()
 		elif a.begins_with("--join="):
 			join_game(a.get_slice("=", 1))
+		elif a.begins_with("--host-room"):
+			_wanted_room = a.get_slice("=", 1) if "=" in a else ""
+			host_room()
+		elif a.begins_with("--join-room="):
+			join_room(a.get_slice("=", 1))
 
 
 func _take_screenshot(spec: String) -> void:
