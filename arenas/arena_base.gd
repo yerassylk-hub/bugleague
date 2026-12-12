@@ -8,6 +8,9 @@ extends Node3D
 ## - `arena_physics(bug, delta)` — особая физика пола (лёд, смола, вращение тарелки). Только на сервере.
 ## Раундами управляет только хост (или единственный компьютер), остальным шлёт события по сети.
 ## После каждого раунда GameManager загружает следующую случайную арену.
+## Угрозы из мира людей (капли, кроссовок) — HazardDirector (hazards/), арена может
+## отреагировать на удар в `on_hazard_impact(pos, strength)`.
+## Раунд, закончившийся вылетом, показывает замедленный повтор последних секунд.
 
 ## Название карты — показывается перед раундом.
 @export var map_title: String = "ARENA"
@@ -35,6 +38,16 @@ extends Node3D
 @export var hill_move_every: float = 15.0
 @export var respawn_delay: float = 2.2
 
+@export_group("Повтор")
+## Показывать замедленный повтор последнего удара в конце раунда.
+@export var replay_enabled: bool = true
+## Сколько последних секунд боя показывать.
+@export var replay_length: float = 1.8
+## Скорость повтора (0.4 — в 2,5 раза медленнее).
+@export var replay_speed: float = 0.4
+## Пауза между «PLAYER N WINS» и началом повтора.
+@export var replay_delay: float = 1.1
+
 @onready var bugs_root: Node3D = $Bugs
 @onready var spawner: MultiplayerSpawner = $BugSpawner
 @onready var bounds: Area3D = $Bounds
@@ -54,6 +67,7 @@ var _wait: float = 0.0
 var _time_left: float = 0.0
 var _last_second: int = -1
 var _cam_target: Vector3 = Vector3.ZERO
+var _cam_zoom: float = 1.18
 var _shake: float = 0.0
 var _t: float = 0.0
 var _hill: Node3D
@@ -63,6 +77,19 @@ var _hill_points: Dictionary = {}
 var _hill_sync: float = 0.0
 var _shrink_ring: MeshInstance3D
 var _round_done: bool = false
+## Угрозы раунда (капли дождя, кроссовок).
+var hazards: HazardDirector
+
+# Повтор: кольцевой буфер кадров боя (на всех компьютерах, из того, что видно на экране).
+var _rec: Array[Dictionary] = []
+var _recording: bool = true
+var _replay_root: Node3D
+var _replay_ghosts: Dictionary = {}
+var _replay_t: float = -1.0
+var _replay_ko: Dictionary = {}
+var _replay_ko_pid: int = 0
+var _replay_focus: Vector3 = Vector3.ZERO
+var _replay_ui: CanvasLayer
 
 
 func _ready() -> void:
@@ -70,6 +97,10 @@ func _ready() -> void:
 	bounds.body_exited.connect(_on_body_exited)
 	GameManager.peer_left.connect(_on_peer_left)
 	build_world()
+	hazards = HazardDirector.new()
+	add_child(hazards)
+	hazards.floor_radius = floor_radius
+	hazards.hazard_impact.connect(on_hazard_impact)
 	_build_mode_props()
 	hud.set_mode(GameManager.mode_title(), GameManager.mode_hint())
 	if not multiplayer.is_server():
@@ -98,6 +129,22 @@ func arena_physics(_bug: BaseBug, _delta: float) -> void:
 	pass
 
 
+## Угроза ударила по арене (на всех компьютерах). Например, лист качается от капли.
+func on_hazard_impact(_pos: Vector3, _strength: float) -> void:
+	pass
+
+
+## Жуки, которых сейчас видно: настоящие или «призраки» повтора.
+func visible_bugs() -> Array[BaseBug]:
+	var out: Array[BaseBug] = []
+	var root: Node3D = _replay_root if _replay_t >= 0.0 else bugs_root
+	for c in root.get_children():
+		var b := c as BaseBug
+		if b != null and not b.is_out:
+			out.append(b)
+	return out
+
+
 # --- Цикл -----------------------------------------------------------------------
 
 func _process(delta: float) -> void:
@@ -105,6 +152,8 @@ func _process(delta: float) -> void:
 	_update_camera(delta)
 	_update_mode_visuals(delta)
 	animate_world(delta)
+	_update_replay(delta)
+	hazards.floor_radius = floor_radius * shrink
 	if not multiplayer.is_server():
 		return
 	if not _started:
@@ -125,6 +174,7 @@ func _process(delta: float) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_record_frame()
 	if not multiplayer.is_server():
 		return
 	for c in bugs_root.get_children():
@@ -174,6 +224,7 @@ func _start_round() -> void:
 	_announce.rpc("FIGHT!", UiStyle.ACCENT, false)
 	_set_controls(true)
 	_fighting = true
+	hazards.start()
 
 
 func _spawn_player(pid: int, pos: Vector3) -> void:
@@ -272,9 +323,14 @@ func _end_round(winner: int, timed_out: bool) -> void:
 	_round_done = true
 	_fighting = false
 	_set_controls(false)
+	hazards.stop()
 	GameManager.add_win(winner)
+	var replay := _wants_replay(timed_out)
 	_round_over.rpc(winner, timed_out)
-	await get_tree().create_timer(restart_delay).timeout
+	var wait := restart_delay
+	if replay:
+		wait = replay_delay + replay_length / replay_speed + 1.2
+	await get_tree().create_timer(wait).timeout
 	if is_inside_tree():
 		GameManager.next_round()
 
@@ -293,6 +349,9 @@ func _show_timer(seconds: int) -> void:
 
 @rpc("authority", "call_local", "reliable")
 func _round_over(winner: int, timed_out: bool) -> void:
+	_recording = false
+	if _wants_replay(timed_out):
+		_start_replay_later()
 	if winner == 0:
 		hud.show_banner("TIME'S UP!\nDRAW" if timed_out else "DRAW!", UiStyle.CREAM, true)
 		return
@@ -459,8 +518,15 @@ func _update_camera(delta: float) -> void:
 	var spread := 0.0
 	for b in alive:
 		spread = maxf(spread, b.global_position.distance_to(center))
-	_cam_target = _cam_target.lerp(center * 0.35, 1.0 - exp(-2.0 * delta))
 	var zoom := clampf(1.18 + spread / 26.0, 1.18, 1.4)
+	var goal := center * 0.35
+	if _replay_t >= 0.0:
+		# Повтор: камера наезжает на место решающего удара.
+		goal = _replay_focus
+		zoom = 0.72
+	_cam_target = _cam_target.lerp(goal, 1.0 - exp(-2.0 * delta))
+	_cam_zoom = lerpf(_cam_zoom, zoom, 1.0 - exp(-3.0 * delta))
+	zoom = _cam_zoom
 	_shake = move_toward(_shake, 0.0, delta * 2.5)
 	var jitter := Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * _shake * 0.4
 	camera.position = _cam_target + camera_offset * zoom + jitter
@@ -536,3 +602,160 @@ static func disc(radius: float, height: float, segments: int = 64, bottom_scale:
 	c.height = height
 	c.radial_segments = segments
 	return c
+
+
+# --- Повтор последнего удара -------------------------------------------------------
+
+func _wants_replay(timed_out: bool) -> bool:
+	return replay_enabled and not timed_out and GameManager.mode != "king"
+
+
+## Каждый физический кадр (на всех компьютерах): запомнить, где кто стоит.
+func _record_frame() -> void:
+	if not _recording or not _started_visual():
+		return
+	var frame: Dictionary = {}
+	for c in bugs_root.get_children():
+		var b := c as BaseBug
+		if b == null:
+			continue
+		frame[b.player_id] = {
+			"pos": b.global_position,
+			"yaw": b.facing_yaw,
+			"flip": b.is_flipped,
+			"vel": b.sync_velocity,
+			# На клиентах is_out не приходит по сети, зато моделька уже улетает (top_level).
+			"out": b.is_out or (b.model != null and b.model.top_level),
+			"scene": b.scene_file_path,
+		}
+	_rec.append(frame)
+	var keep := int(replay_length * Engine.physics_ticks_per_second) + 2
+	while _rec.size() > keep:
+		_rec.pop_front()
+
+
+func _started_visual() -> bool:
+	return bugs_root.get_child_count() > 0
+
+
+func _start_replay_later() -> void:
+	if _rec.size() < 10:
+		return
+	await get_tree().create_timer(replay_delay).timeout
+	if is_inside_tree():
+		_begin_replay()
+
+
+func _begin_replay() -> void:
+	_replay_root = Node3D.new()
+	_replay_root.name = "Replay"
+	add_child(_replay_root)
+	_replay_ghosts.clear()
+	_replay_ko.clear()
+	_replay_ko_pid = 0
+	# Кто вылетел в записи — туда и смотрит камера.
+	var first: Dictionary = _rec[0]
+	for frame: Dictionary in _rec:
+		for pid: int in frame:
+			if not _replay_ghosts.has(pid):
+				var path: String = frame[pid]["scene"]
+				if path.is_empty():
+					continue
+				var g := (load(path) as PackedScene).instantiate() as BaseBug
+				g.showcase = true
+				g.player_id = pid
+				g.name = "Ghost%d" % pid
+				_replay_root.add_child(g)
+				g.visible = first.has(pid)
+				_replay_ghosts[pid] = g
+			if bool(frame[pid]["out"]) and not _replay_ko.has(pid):
+				_replay_ko[pid] = false
+				_replay_ko_pid = pid
+				_replay_focus = frame[pid]["pos"]
+	_replay_focus = Vector3(_replay_focus.x, 0, _replay_focus.z) * 0.8
+	bugs_root.visible = false
+	_replay_t = 0.0
+	_show_replay_ui(true)
+	hud.show_banner("REPLAY", UiStyle.CREAM, false)
+
+
+func _update_replay(delta: float) -> void:
+	if _replay_t < 0.0:
+		return
+	_replay_t += delta * replay_speed
+	var f := _replay_t * Engine.physics_ticks_per_second
+	var i := int(f)
+	if i >= _rec.size() - 1:
+		_end_replay()
+		return
+	var a: Dictionary = _rec[i]
+	var b: Dictionary = _rec[i + 1]
+	var w := f - float(i)
+	for pid: int in _replay_ghosts:
+		var g: BaseBug = _replay_ghosts[pid]
+		if not a.has(pid) or not b.has(pid) or g.is_out:
+			continue
+		var fa: Dictionary = a[pid]
+		var fb: Dictionary = b[pid]
+		g.visible = true
+		if bool(fb["out"]):
+			# Тот самый вылет — со звёздочками, как вживую.
+			g.is_out = true
+			if g.model != null:
+				g.model.play("ko", fb["vel"])
+			continue
+		g.position = (fa["pos"] as Vector3).lerp(fb["pos"], w)
+		g.facing_yaw = lerp_angle(float(fa["yaw"]), float(fb["yaw"]), w)
+		g.is_flipped = bool(fb["flip"])
+		g.replay_velocity = fb["vel"]
+		if pid == _replay_ko_pid:
+			# Камера ведёт того, кто сейчас вылетит.
+			_replay_focus = Vector3(g.position.x, 0, g.position.z) * 0.8
+		# Резкая смена скорости = по жуку попали: та же вспышка, что и в бою.
+		var dv: Vector3 = (fb["vel"] as Vector3) - (fa["vel"] as Vector3)
+		if dv.length() > 5.0 and g.model != null and not g.has_meta("hit_%d" % i):
+			g.set_meta("hit_%d" % i, true)
+			g.model.play("hit", dv)
+			Fx.flash_light(g, g.global_position + Vector3.UP, Color(1, 0.95, 0.7), 3.0, 5.0, 0.25)
+
+
+func _end_replay() -> void:
+	_replay_t = -1.0
+	_show_replay_ui(false)
+	if _replay_root != null:
+		_replay_root.queue_free()
+		_replay_root = null
+	_replay_ghosts.clear()
+	bugs_root.visible = true
+
+
+## Киношные чёрные полосы сверху и снизу + мигающая метка «● REPLAY».
+func _show_replay_ui(on: bool) -> void:
+	if on:
+		_replay_ui = CanvasLayer.new()
+		_replay_ui.layer = 5
+		add_child(_replay_ui)
+		var view := get_viewport().get_visible_rect().size
+		for top in [true, false]:
+			var bar := ColorRect.new()
+			bar.color = Color(0.03, 0.02, 0.06)
+			bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			bar.position = Vector2(0, 0.0 if top else view.y)
+			bar.size = Vector2(view.x, 0)
+			_replay_ui.add_child(bar)
+			var tw := bar.create_tween().set_parallel()
+			tw.tween_property(bar, "size:y", 110.0, 0.35).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+			if not top:
+				tw.tween_property(bar, "position:y", view.y - 110.0, 0.35).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		var tag := Label.new()
+		tag.text = "● REPLAY  ×%.1f" % replay_speed
+		tag.add_theme_font_size_override("font_size", 44)
+		tag.add_theme_color_override("font_color", Color(1.0, 0.35, 0.3))
+		tag.position = Vector2(60, 30)
+		_replay_ui.add_child(tag)
+		var blink := tag.create_tween().set_loops()
+		blink.tween_property(tag, "modulate:a", 0.25, 0.4)
+		blink.tween_property(tag, "modulate:a", 1.0, 0.4)
+	elif _replay_ui != null:
+		_replay_ui.queue_free()
+		_replay_ui = null

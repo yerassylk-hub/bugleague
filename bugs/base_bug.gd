@@ -60,6 +60,8 @@ var peer_id: int = 1
 var controls_enabled: bool = true
 ## Витрина в меню: без физики, ввода и сети.
 var showcase: bool = false
+## Скорость для анимации лапок у «призрака» в повторе (там физики нет).
+var replay_velocity: Vector3 = Vector3.ZERO
 var model: BugModel
 
 var _prev_attack: bool = false
@@ -228,7 +230,7 @@ func player_color() -> Color:
 
 
 func get_visual_velocity() -> Vector3:
-	return Vector3.ZERO if showcase else sync_velocity
+	return replay_velocity if showcase else sync_velocity
 
 
 ## Куда смотрит жук (единичный вектор в плоскости XZ).

@@ -1,5 +1,7 @@
 extends ArenaBase
 ## Арена «Листок над лужей»: лист с зубчатым краем на воде, капли росы — препятствия.
+## Лист плавает: под весом жуков он кренится (тяжёлый носорог на краю топит его заметно
+## сильнее муравья), и все начинают съезжать вниз по склону. Капли дождя и кроссовок качают лист.
 ## Раунды, режимы и камера — в ArenaBase (arenas/arena_base.gd).
 
 const WATER_SHADER: Shader = preload("res://art/shaders/water.gdshader")
@@ -7,8 +9,31 @@ const LEAF_SHADER: Shader = preload("res://art/shaders/leaf.gdshader")
 
 @export var leaf_radius: float = 8.0
 
+@export_group("Плавучесть листа")
+## Насколько сильно вес жука (масса × расстояние от центра) кренит лист.
+@export var weight_tilt: float = 0.028
+## Насколько вода выравнивает лист обратно (пружина).
+@export var buoyancy: float = 9.0
+## Гашение качки.
+@export var water_damping: float = 2.6
+## Максимальный наклон (тангенс угла; 0.04 ≈ 2,3°: край листа ещё не уходит под воду).
+@export var max_slope: float = 0.04
+## Ускорение, с которым жуки съезжают по наклонному листу.
+@export var slide_accel: float = 95.0
+## Жук на спине скользит на панцире лучше.
+@export var flipped_slide_mult: float = 1.6
+## Насколько удар угрозы раскачивает лист.
+@export var impact_rock: float = 0.003
+
 var _floaters: Array[Node3D] = []
 var _reeds: Array[Node3D] = []
+## Наклон листа: вектор «куда вниз» в плоскости XZ (x, z). Высота точки = −(tilt · p).
+var _tilt: Vector2 = Vector2.ZERO
+var _tilt_vel: Vector2 = Vector2.ZERO
+var _tilt_net: Vector2 = Vector2.ZERO
+var _sync_tick: int = 0
+var _leaf: Node3D
+var _drop_meshes: Array[Node3D] = []
 
 
 func _init() -> void:
@@ -17,11 +42,65 @@ func _init() -> void:
 
 
 func animate_world(delta: float) -> void:
+	if not multiplayer.is_server():
+		_tilt = _tilt.lerp(_tilt_net, 1.0 - exp(-12.0 * delta))
+	# Лист кренится; жуки и капли росы поднимаются и опускаются вместе с ним.
+	_leaf.rotation = Vector3(_tilt.y, 0.0, -_tilt.x)
+	for b in visible_bugs():
+		if b.model != null and not b.model.top_level:
+			b.model.position.y = leaf_height(b.global_position)
+	for m in _drop_meshes:
+		m.position.y = float(m.get_meta("y0")) + leaf_height(m.get_parent().global_position)
 	for f in _floaters:
 		f.position.y = -0.3 + sin(_t * 1.2 + float(f.get_meta("phase"))) * 0.06
 		f.rotation.y += delta * 0.05
 	for r in _reeds:
 		r.rotation.z = sin(_t * 0.9 + float(r.get_meta("phase"))) * 0.05
+
+
+## Высота поверхности листа в точке (из-за крена).
+func leaf_height(p: Vector3) -> float:
+	return -(_tilt.x * p.x + _tilt.y * p.z)
+
+
+# --- Плавучесть (считает сервер) ----------------------------------------------------
+
+func _physics_process(delta: float) -> void:
+	super(delta)
+	if not multiplayer.is_server():
+		return
+	# Момент от веса: каждый жук тянет свой край листа вниз пропорционально массе и плечу.
+	var torque := Vector2.ZERO
+	for b in visible_bugs():
+		torque += Vector2(b.global_position.x, b.global_position.z) * b.mass
+	var acc := torque * weight_tilt - _tilt * buoyancy - _tilt_vel * water_damping
+	_tilt_vel += acc * delta
+	_tilt += _tilt_vel * delta
+	if _tilt.length() > max_slope:
+		_tilt = _tilt.normalized() * max_slope
+		_tilt_vel *= 0.5
+	_sync_tick += 1
+	if _sync_tick % 3 == 0:
+		_sync_tilt.rpc(_tilt)
+
+
+## Жуки съезжают вниз по склону листа (сила ∝ массе — как настоящая гравитация).
+func arena_physics(bug: BaseBug, _delta: float) -> void:
+	if not _fighting:
+		return
+	var k := flipped_slide_mult if bug.is_flipped else 1.0
+	bug.apply_central_force(Vector3(_tilt.x, 0.0, _tilt.y) * slide_accel * bug.mass * k)
+
+
+## Капля или кроссовок ударили: край листа под ударом уходит вниз, лист качается.
+func on_hazard_impact(pos: Vector3, strength: float) -> void:
+	if multiplayer.is_server():
+		_tilt_vel += Vector2(pos.x, pos.z) * strength * impact_rock
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _sync_tilt(t: Vector2) -> void:
+	_tilt_net = t
 
 
 # --- Мир -------------------------------------------------------------------------
@@ -94,6 +173,7 @@ func build_world() -> void:
 	leaf.name = "Leaf"
 	add_child(leaf)
 	floor_node = leaf
+	_leaf = leaf
 	# Верх листа — свой меш с зубчатым краем и кончиком, раскраска и прожилки — в leaf.gdshader.
 	var leaf_mi := MeshInstance3D.new()
 	leaf_mi.mesh = LeafMesh.build(leaf_radius, 0.32)
@@ -107,9 +187,13 @@ func build_world() -> void:
 	Decor.mesh(leaf, BugModel.capsule(0.28, 5.0), Color(0.5, 0.68, 0.26), Vector3(0, -0.2, leaf_radius + 2.2), Vector3.ONE, Vector3(90, 0, 0))
 
 	# Капли росы — препятствия.
-	Decor.dew_drop(self, Vector3(-4.6, 0, 1.2), 0.7)
-	Decor.dew_drop(self, Vector3(4.4, 0, -1.0), 0.6)
-	Decor.dew_drop(self, Vector3(0.6, 0, -5.4), 0.5)
+	# Двигаем вверх-вниз с листом только картинку капли, коллизия остаётся на уровне жуков.
+	for d in [Decor.dew_drop(self, Vector3(-4.6, 0, 1.2), 0.7), Decor.dew_drop(self, Vector3(4.4, 0, -1.0), 0.6),
+			Decor.dew_drop(self, Vector3(0.6, 0, -5.4), 0.5)]:
+		for c: Node in (d as Node3D).get_children():
+			if c is MeshInstance3D:
+				c.set_meta("y0", (c as Node3D).position.y)
+				_drop_meshes.append(c)
 
 	# Кувшинки, цветы и камыши вокруг (одинаковые на всех компьютерах).
 	var rng := RandomNumberGenerator.new()
