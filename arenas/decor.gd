@@ -97,3 +97,33 @@ static func dew_drop(parent: Node3D, pos: Vector3, r: float) -> StaticBody3D:
 	hl.material_override = hm
 	body.add_child(hl)
 	return body
+
+
+## Твёрдый круглый предмет-препятствие (камешек, ягода, помидорка), от которого жуки отскакивают.
+static func pebble(parent: Node3D, pos: Vector3, r: float, color: Color, squash: float = 0.75, gloss: float = 0.3) -> StaticBody3D:
+	var body := StaticBody3D.new()
+	body.position = pos
+	parent.add_child(body)
+	var shape := CollisionShape3D.new()
+	var s := SphereShape3D.new()
+	s.radius = r
+	shape.shape = s
+	body.add_child(shape)
+	var pm := PhysicsMaterial.new()
+	pm.bounce = 0.6
+	body.physics_material_override = pm
+	mesh(body, BugModel.ball(r), color, Vector3(0, r * squash * 0.6, 0), Vector3(1, squash, 1), Vector3.ZERO, gloss)
+	return body
+
+
+## Грибок-декор: ножка + шляпка в точках.
+static func mushroom(parent: Node3D, pos: Vector3, size: float, cap: Color) -> Node3D:
+	var n := Node3D.new()
+	n.position = pos
+	parent.add_child(n)
+	mesh(n, BugModel.capsule(0.35 * size, 1.6 * size), Color(0.96, 0.92, 0.82), Vector3(0, 0.7 * size, 0))
+	mesh(n, BugModel.ball(1.0 * size), cap, Vector3(0, 1.5 * size, 0), Vector3(1, 0.55, 1), Vector3.ZERO, 0.4)
+	for i in 5:
+		var a := TAU * i / 5.0 + 0.4
+		mesh(n, BugModel.ball(0.17 * size), Color(1, 0.97, 0.9), Vector3(cos(a) * 0.55 * size, 1.88 * size, sin(a) * 0.55 * size), Vector3(1, 0.5, 1), Vector3.ZERO, 0.2, false)
+	return n

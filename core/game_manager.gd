@@ -13,7 +13,21 @@ signal peer_left(player_id: int)
 const PORT: int = 7777
 const MAX_PLAYERS: int = 4
 const MENU_SCENE: String = "res://ui/main_menu.tscn"
-const ARENA_SCENE: String = "res://arenas/leaf_pond/leaf_pond.tscn"
+## Все арены. Каждый раунд выпадает случайная (не та же, что в прошлом раунде).
+const ARENAS: Array[String] = [
+	"res://arenas/leaf_pond/leaf_pond.tscn",
+	"res://arenas/stump/stump.tscn",
+	"res://arenas/daisy/daisy.tscn",
+	"res://arenas/picnic_plate/picnic_plate.tscn",
+	"res://arenas/frozen_puddle/frozen_puddle.tscn",
+]
+## Режимы игры: id -> название и подсказка (показываются в меню и в HUD).
+const MODE_IDS: Array[String] = ["classic", "shrink", "king"]
+const MODES: Dictionary = {
+	"classic": {"name": "CLASSIC", "hint": "Knock everyone off. Last bug standing wins."},
+	"shrink": {"name": "SHRINKING ARENA", "hint": "The floor shrinks every second. Don't get squeezed out!"},
+	"king": {"name": "KING OF THE HILL", "hint": "Stand alone in the glowing circle. Falling off only costs you time."},
+}
 
 var online: bool = false
 var in_game: bool = false
@@ -24,6 +38,12 @@ var players: Dictionary = {}
 ## player_id -> количество побед
 var scores: Dictionary = {}
 var last_error: String = ""
+## Режим текущего матча (см. MODES).
+var mode: String = "classic"
+## Арена текущего раунда.
+var current_arena: String = ""
+## Для тестов: всегда эта арена (--map=путь_или_имя).
+var forced_arena: String = ""
 
 var _ready_peers: Array[int] = []
 ## На хосте: последний ввод каждого клиента (peer -> {dir, attack, ability}).
@@ -161,6 +181,7 @@ func _broadcast_lobby() -> void:
 	lobby_changed.emit()
 	if online:
 		_sync_lobby.rpc(players)
+		_sync_mode.rpc(mode)
 
 
 func _on_connected() -> void:
@@ -238,17 +259,63 @@ func start_game() -> void:
 		scores[pid] = 0
 	if online:
 		_sync_scores.rpc(scores)
-		_load_arena.rpc()
+	_go_to_arena(_pick_arena())
+
+
+## Следующий раунд: новая случайная арена. Вызывает арена на хосте.
+func next_round() -> void:
+	if is_host():
+		_go_to_arena(_pick_arena())
+
+
+func set_mode(id: String) -> void:
+	if MODES.has(id):
+		mode = id
+		lobby_changed.emit()
+		if online and multiplayer.is_server():
+			_sync_mode.rpc(mode)
+
+
+func mode_title() -> String:
+	return MODES[mode]["name"]
+
+
+func mode_hint() -> String:
+	return MODES[mode]["hint"]
+
+
+func _pick_arena() -> String:
+	if forced_arena != "":
+		for a in ARENAS:
+			if forced_arena in a:
+				return a
+	var pool := ARENAS.duplicate()
+	if pool.size() > 1:
+		pool.erase(current_arena)
+	return pool.pick_random()
+
+
+func _go_to_arena(path: String) -> void:
+	if online:
+		_load_arena.rpc(path, mode)
 	else:
-		_load_arena()
+		_load_arena(path, mode)
 
 
 @rpc("authority", "call_local", "reliable")
-func _load_arena() -> void:
+func _load_arena(path: String, mode_id: String) -> void:
 	in_game = true
+	current_arena = path
+	mode = mode_id
 	_ready_peers.clear()
 	scores_changed.emit()
-	get_tree().change_scene_to_file(ARENA_SCENE)
+	get_tree().change_scene_to_file(path)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _sync_mode(id: String) -> void:
+	mode = id
+	lobby_changed.emit()
 
 
 ## Клиент загрузил арену — сообщаем хосту, чтобы тот не начинал раунд раньше времени.
@@ -287,6 +354,7 @@ func _sync_scores(s: Dictionary) -> void:
 
 # --- Запуск из командной строки (для тестов) --------------------------------------
 # Godot --path . -- --local[=N] | --host | --join=IP   [--demo] [--autostart=N] [--shot=файл.png@сек]
+#                   [--mode=classic|shrink|king] [--map=stump]
 
 func _handle_cmdline() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -297,6 +365,10 @@ func _handle_cmdline() -> void:
 			_autostart_at = a.get_slice("=", 1).to_int()
 		elif a.begins_with("--shot="):
 			_take_screenshot(a.get_slice("=", 1))
+		elif a.begins_with("--mode="):
+			mode = a.get_slice("=", 1)
+		elif a.begins_with("--map="):
+			forced_arena = a.get_slice("=", 1)
 	for a in args:
 		if a.begins_with("--local"):
 			setup_local(a.get_slice("=", 1).to_int() if "=" in a else 2)
