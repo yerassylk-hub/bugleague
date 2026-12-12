@@ -125,3 +125,118 @@ static func flash_light(where: Node, pos: Vector3, color: Color, energy: float =
 static func shake(where: Node, amount: float) -> void:
 	if where != null and where.is_inside_tree():
 		where.get_tree().call_group("arena", "shake", amount)
+
+
+# --- Сочность ударов ------------------------------------------------------------
+
+static var _hitstop_token: int = 0
+static var _arc_mesh: ArrayMesh
+
+
+## Стоп-кадр: на мгновение почти замораживает время, чтобы удар «чувствовался».
+static func hitstop(where: Node, duration: float = 0.07, time_scale: float = 0.08) -> void:
+	if where == null or not where.is_inside_tree():
+		return
+	_hitstop_token += 1
+	var token := _hitstop_token
+	Engine.time_scale = time_scale
+	var t := where.get_tree().create_timer(duration, true, false, true)
+	t.timeout.connect(func() -> void:
+		if token == _hitstop_token:
+			Engine.time_scale = 1.0)
+
+
+## Вспышка-звезда в точке удара: раскрывается, крутится и гаснет.
+static func impact(where: Node, pos: Vector3, color: Color = Color(1, 0.95, 0.6), size: float = 1.0) -> void:
+	if where == null or not where.is_inside_tree():
+		return
+	for layer in 2:
+		var s := Sprite3D.new()
+		s.texture = star_texture() if layer == 0 else dot_texture()
+		s.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		s.shaded = false
+		s.no_depth_test = true
+		s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		s.pixel_size = 0.012 * size
+		s.modulate = color if layer == 0 else Color(1, 1, 1, 0.9)
+		s.render_priority = 2 - layer
+		where.add_child(s)
+		s.global_position = pos
+		s.scale = Vector3.ONE * 0.3
+		var big := 1.0 if layer == 0 else 0.7
+		var tw := s.create_tween().set_parallel()
+		tw.tween_property(s, "scale", Vector3.ONE * big, 0.09).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_property(s, "rotation:z", randf_range(-0.6, 0.6), 0.2)
+		tw.tween_property(s, "modulate:a", 0.0, 0.16).set_delay(0.07)
+		tw.chain().tween_callback(s.queue_free)
+
+
+## Дуга-взмах перед жуком при атаке (полумесяц по земле).
+static func swoosh(where: Node, pos: Vector3, yaw: float, color: Color, radius: float = 1.2, arc_deg: float = 110.0) -> void:
+	if where == null or not where.is_inside_tree():
+		return
+	var mi := MeshInstance3D.new()
+	mi.mesh = _arc(arc_deg)
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.vertex_color_use_as_albedo = true
+	m.albedo_color = color
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	where.add_child(mi)
+	mi.global_position = pos + Vector3.UP * 0.35
+	mi.rotation.y = yaw
+	mi.scale = Vector3.ONE * radius * 0.6
+	var tw := mi.create_tween().set_parallel()
+	tw.tween_property(mi, "scale", Vector3.ONE * radius, 0.16).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(mi, "rotation:y", yaw + 0.35, 0.16)
+	tw.tween_property(m, "albedo_color:a", 0.0, 0.18).set_delay(0.04)
+	tw.chain().tween_callback(mi.queue_free)
+
+
+## Круги на воде, расходящиеся один за другим (плюх при вылете).
+static func ripples(where: Node, pos: Vector3, count: int = 3, radius: float = 3.5) -> void:
+	if where == null or not where.is_inside_tree():
+		return
+	var tw := where.create_tween()
+	for i in count:
+		var c := Color(0.9, 0.97, 1.0, 0.75 - i * 0.18)
+		var r := radius * (1.0 + i * 0.35)
+		var time := 0.9 + i * 0.2
+		tw.tween_callback(func() -> void: ring(where, pos, c, r, time))
+		tw.tween_interval(0.18)
+
+
+## Ударная волна при перевороте: кольцо пыли + вспышка + стоп-кадр.
+static func flip_burst(where: Node, pos: Vector3, color: Color) -> void:
+	if where == null or not where.is_inside_tree():
+		return
+	ring(where, pos, Color(1, 1, 1, 0.9), 2.2, 0.35)
+	ring(where, pos, Color(color, 0.7), 3.0, 0.5)
+	burst(where, pos + Vector3.UP * 0.15, Color(0.95, 0.92, 0.8, 0.85), 16, 4.5, 0.5, false, 1.5, 0.6)
+	impact(where, pos + Vector3.UP * 0.9, Color(1, 0.9, 0.35), 1.4)
+	hitstop(where, 0.09)
+	shake(where, 0.45)
+
+
+static func _arc(arc_deg: float) -> ArrayMesh:
+	if _arc_mesh != null:
+		return _arc_mesh
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	var steps := 20
+	var half := deg_to_rad(arc_deg) * 0.5
+	for i in steps + 1:
+		var t := float(i) / steps
+		var a := lerpf(-half, half, t)
+		# Полумесяц: толще в середине, тонкий к концам, ярче спереди.
+		var w := sin(t * PI) * 0.35
+		var alpha := sin(t * PI)
+		st.set_color(Color(1, 1, 1, alpha))
+		st.add_vertex(Vector3(sin(a), 0, cos(a)) * (1.0 + w))
+		st.set_color(Color(1, 1, 1, 0.0))
+		st.add_vertex(Vector3(sin(a), 0, cos(a)) * (1.0 - w * 0.4))
+	_arc_mesh = st.commit()
+	return _arc_mesh
