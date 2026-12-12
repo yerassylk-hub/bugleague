@@ -134,7 +134,11 @@ func add_eyes(center: Vector3, spacing: float, r: float, parent: Node3D = null, 
 		eye.rotation_degrees.y = side * 18.0
 		p.add_child(eye)
 		part(ball(r), Color(1, 1, 1), Vector3.ZERO, Vector3.ONE, Vector3.ZERO, eye, 0.6)
-		part(ball(r * 0.62), iris, Vector3(0, 0, r * 0.5), Vector3.ONE, Vector3.ZERO, eye, 0.9, 0.0, false)
+		# Зрачок на отдельном шарнире: глаза следят за соперником (см. _update_eyes).
+		var look := Node3D.new()
+		eye.add_child(look)
+		part(ball(r * 0.62), iris, Vector3(0, 0, r * 0.5), Vector3.ONE, Vector3.ZERO, look, 0.9, 0.0, false)
+		eye.set_meta("look", look)
 		part(ball(r * 0.2), Color(1, 1, 1), Vector3(r * 0.22, r * 0.3, r * 0.95), Vector3.ONE, Vector3.ZERO, eye, 0.0, 1.5, false)
 		eyes.append(eye)
 
@@ -231,6 +235,21 @@ func finish() -> void:
 	sh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	sh.position.y = 0.02
 	add_child(sh)
+	# Контактная тень: плотное тёмное ядро прямо под телом — жук «стоит», а не парит.
+	var core := MeshInstance3D.new()
+	var cm := PlaneMesh.new()
+	cm.size = Vector2(r * 1.5, r * 1.5)
+	core.mesh = cm
+	var csm := StandardMaterial3D.new()
+	csm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	csm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	csm.albedo_texture = Fx.dot_texture()
+	csm.albedo_color = Color(0.05, 0.03, 0.1, 0.4)
+	core.material_override = csm
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	core.position.y = 0.025
+	add_child(core)
+	parts["contact_shadow"] = core
 	if bug != null and not bug.showcase:
 		_add_player_marker(r)
 	# Звёздочки над головой (оглушение / на спине).
@@ -463,6 +482,48 @@ func _anim_victory() -> void:
 
 # --- Постоянные анимации --------------------------------------------------------
 
+## Куда смотрят зрачки: на ближайшего соперника, иначе по ходу движения, иначе озираются.
+## На спине — крутятся от головокружения.
+func _update_eyes(delta: float, dizzy: bool) -> void:
+	if eyes.is_empty():
+		return
+	var target_dir := Vector3.ZERO
+	if bug != null and not bug.showcase and is_inside_tree():
+		var best := 7.0
+		for n: Node in get_tree().get_nodes_in_group("bugs"):
+			var other := n as BaseBug
+			if other == null or other == bug or other.is_out:
+				continue
+			var d := other.global_position.distance_to(global_position)
+			if d < best:
+				best = d
+				target_dir = other.global_position - global_position
+		if target_dir == Vector3.ZERO:
+			var v := bug.get_visual_velocity()
+			if Vector2(v.x, v.z).length() > 0.5:
+				target_dir = Vector3(v.x, 0, v.z)
+	elif get_viewport() != null and get_viewport().get_camera_3d() != null:
+		# Витрина в меню: смотрим в камеру.
+		target_dir = get_viewport().get_camera_3d().global_position - global_position
+	for e in eyes:
+		var look: Node3D = e.get_meta("look", null)
+		if look == null:
+			continue
+		var yaw := 0.0
+		var pitch := 0.0
+		if dizzy:
+			yaw = sin(_t * 9.0) * 0.45
+			pitch = cos(_t * 9.0) * 0.35
+		elif target_dir != Vector3.ZERO:
+			var local := (e.global_basis.inverse() * target_dir.normalized()).normalized()
+			yaw = clampf(atan2(local.x, local.z), -0.55, 0.55)
+			pitch = clampf(-atan2(local.y, Vector2(local.x, local.z).length()), -0.4, 0.4)
+		else:
+			yaw = sin(_t * 0.7 + float(get_instance_id() % 7)) * 0.35
+		look.rotation.y = lerp_angle(look.rotation.y, yaw, 1.0 - exp(-12.0 * delta))
+		look.rotation.x = lerp_angle(look.rotation.x, pitch, 1.0 - exp(-12.0 * delta))
+
+
 func _on_flip(flipped: bool) -> void:
 	_was_flipped = flipped
 	_squash = Vector3(1.25, 0.75, 1.25)
@@ -509,6 +570,10 @@ func _process(delta: float) -> void:
 	pivot.rotation.z = fe * PI
 	pivot.rotation.y = sin(_t * 10.0) * 0.3 * fe
 	pivot.position.y = center_y + hop + fe * 0.1
+	# В прыжке контактная тень сжимается и бледнеет.
+	var cs: Node3D = parts.get("contact_shadow")
+	if cs != null:
+		cs.scale = Vector3.ONE / (1.0 + hop * 0.8)
 
 	# Тело: подпрыгивает при беге, дышит, наклоняется вперёд, сжимается от ударов.
 	body.position.y = absf(sin(_phase)) * 0.08 * k1 + sin(_t * 2.5) * 0.015
@@ -549,6 +614,7 @@ func _process(delta: float) -> void:
 		open = 0.55
 	for e in eyes:
 		e.scale.y = lerpf(e.scale.y, open, 1.0 - exp(-30.0 * delta))
+	_update_eyes(delta, fe > 0.5)
 
 	# Белая вспышка при ударе.
 	_flash = move_toward(_flash, 0.0, delta * 5.0)
