@@ -25,7 +25,8 @@ max_speed = 8.0
 turn_speed = 18.0
 attack_impulse = 6.0
 attack_cooldown = 0.35
-ability_cooldown = 3.5
+ability_cooldown = 4.5
+land_impulse = 12.5
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="."]
 shape = SubResource("SphereShape3D_body")

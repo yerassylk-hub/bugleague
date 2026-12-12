@@ -29,6 +29,7 @@ attack_arc_deg = 70.0
 attack_cooldown = 0.35
 flipped_linear_damp = 2.5
 ability_cooldown = 3.0
+parry_reflect_multiplier = 1.75
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="."]
 shape = SubResource("SphereShape3D_body")
