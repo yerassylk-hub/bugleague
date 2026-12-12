@@ -4,6 +4,7 @@ class_name Fx
 
 static var _star_tex: ImageTexture
 static var _dot_tex: ImageTexture
+static var _burst_tex: ImageTexture
 static var _mats: Dictionary = {}
 
 
@@ -21,6 +22,43 @@ static func star_texture() -> Texture2D:
 				img.set_pixel(x, y, Color.WHITE if inside else Color(1, 1, 1, 0))
 		_star_tex = ImageTexture.create_from_image(img)
 	return _star_tex
+
+
+## Комикс-«взрыв» удара: рваная звезда с толстой чернильной обводкой и растром точек.
+static func burst_texture() -> Texture2D:
+	if _burst_tex == null:
+		var n := 160
+		var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 7
+		var spikes := 13
+		var radii: Array[float] = []
+		for i in spikes * 2:
+			radii.append(rng.randf_range(0.86, 1.0) if i % 2 == 0 else rng.randf_range(0.46, 0.6))
+		for y in n:
+			for x in n:
+				var u := (x + 0.5) / n * 2.0 - 1.0
+				var v := (y + 0.5) / n * 2.0 - 1.0
+				var d := sqrt(u * u + v * v)
+				var a := fposmod(atan2(v, u), TAU) / TAU * spikes * 2.0
+				var i0 := int(floor(a)) % (spikes * 2)
+				var i1 := (i0 + 1) % (spikes * 2)
+				var edge := lerpf(radii[i0], radii[i1], a - floor(a)) * 0.96
+				var c := Color(0, 0, 0, 0)
+				if d < edge:
+					var ink := edge - d < 0.11
+					if ink:
+						c = Color(0.1, 0.07, 0.16, 1.0)
+					else:
+						# Растр: точки крупнее к краю взрыва.
+						var gx := fposmod((u + v) * 9.0, 1.0) - 0.5
+						var gy := fposmod((u - v) * 9.0, 1.0) - 0.5
+						var dot_r := clampf((d / edge - 0.45) * 0.7, 0.0, 0.38)
+						var in_dot := sqrt(gx * gx + gy * gy) < dot_r
+						c = Color(1.0, 0.62, 0.2, 1.0) if in_dot else Color(1.0, 0.95, 0.55, 1.0)
+				img.set_pixel(x, y, c)
+		_burst_tex = ImageTexture.create_from_image(img)
+	return _burst_tex
 
 
 static func dot_texture() -> Texture2D:
@@ -150,6 +188,25 @@ static func hitstop(where: Node, duration: float = 0.07, time_scale: float = 0.0
 static func impact(where: Node, pos: Vector3, color: Color = Color(1, 0.95, 0.6), size: float = 1.0) -> void:
 	if where == null or not where.is_inside_tree():
 		return
+	# Комикс-вспышка позади звезды (стиль «удар в комиксе»).
+	var b := Sprite3D.new()
+	b.texture = burst_texture()
+	b.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	b.shaded = false
+	b.no_depth_test = true
+	b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	b.pixel_size = 0.011 * size
+	b.render_priority = 0
+	b.rotation.z = randf() * TAU
+	where.add_child(b)
+	b.global_position = pos
+	b.scale = Vector3.ONE * 0.4
+	var bt := b.create_tween().set_parallel()
+	bt.tween_property(b, "scale", Vector3.ONE, 0.08).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	bt.tween_property(b, "rotation:z", b.rotation.z + randf_range(-0.3, 0.3), 0.22)
+	bt.tween_property(b, "scale", Vector3.ONE * 1.15, 0.14).set_delay(0.08)
+	bt.tween_property(b, "modulate:a", 0.0, 0.12).set_delay(0.12)
+	bt.chain().tween_callback(b.queue_free)
 	for layer in 2:
 		var s := Sprite3D.new()
 		s.texture = star_texture() if layer == 0 else dot_texture()
