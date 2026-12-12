@@ -30,10 +30,10 @@ static func reed(parent: Node3D, pos: Vector3, height: float, rng: RandomNumberG
 	n.position = pos
 	n.set_meta("phase", rng.randf() * TAU)
 	parent.add_child(n)
-	var green := Color.from_hsv(rng.randf_range(0.22, 0.32), 0.6, rng.randf_range(0.55, 0.8))
+	var green := Color.from_hsv(rng.randf_range(0.2, 0.28), 0.45, rng.randf_range(0.5, 0.72))
 	mesh(n, BugModel.capsule(0.13, height), green, Vector3(0, height * 0.5, 0))
 	if rng.randf() < 0.5:
-		mesh(n, BugModel.capsule(0.26, 1.1), Color(0.55, 0.32, 0.18), Vector3(0, height - 0.2, 0))
+		mesh(n, BugModel.capsule(0.26, 1.1), Color(0.48, 0.32, 0.22), Vector3(0, height - 0.2, 0))
 	mesh(n, BugModel.capsule(0.08, height * 0.7), green.darkened(0.1), Vector3(0.3, height * 0.32, 0), Vector3(1.6, 1, 0.4), Vector3(0, 0, -18))
 	return n
 
@@ -59,7 +59,7 @@ static func lily_pad(parent: Node3D, pos: Vector3, r: float) -> Node3D:
 	c.bottom_radius = r * 0.95
 	c.height = 0.12
 	c.radial_segments = 32
-	mesh(n, c, Color(0.32, 0.66, 0.32), Vector3.ZERO)
+	mesh(n, c, Color(0.34, 0.54, 0.34), Vector3.ZERO)
 	return n
 
 

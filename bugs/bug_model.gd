@@ -293,7 +293,7 @@ func _add_player_marker(r: float) -> void:
 	add_child(ring)
 	var tag := Label3D.new()
 	var mine := GameManager.online and bug.peer_id == multiplayer.get_unique_id()
-	tag.text = "ТЫ" if mine else "P%d" % bug.player_id
+	tag.text = "YOU" if mine else "P%d" % bug.player_id
 	tag.font = UiStyle.font()
 	tag.font_size = 56
 	tag.outline_size = 18

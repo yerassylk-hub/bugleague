@@ -34,8 +34,8 @@ var _autostart_at: int = 0
 func _ready() -> void:
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	multiplayer.connected_to_server.connect(_on_connected)
-	multiplayer.connection_failed.connect(_on_failed.bind("Не удалось подключиться. Проверь IP и что друг нажал «Создать онлайн-игру»."))
-	multiplayer.server_disconnected.connect(_on_failed.bind("Хост вышел из игры."))
+	multiplayer.connection_failed.connect(_on_failed.bind("Couldn't connect. Check the IP and make sure your friend pressed HOST ONLINE."))
+	multiplayer.server_disconnected.connect(_on_failed.bind("The host left the game."))
 	_handle_cmdline.call_deferred()
 
 
@@ -193,7 +193,7 @@ func _request_join() -> void:
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if in_game:
-		_kick.rpc_id(sender, "Игра уже идёт. Подожди, пока хост вернётся в меню.")
+		_kick.rpc_id(sender, "A match is already running. Wait until the host is back in the menu.")
 		return
 	for pid in range(1, MAX_PLAYERS + 1):
 		if not players.has(pid):
@@ -202,7 +202,7 @@ func _request_join() -> void:
 			if _autostart_at > 0 and players.size() >= _autostart_at:
 				start_game()
 			return
-	_kick.rpc_id(sender, "Все 4 места заняты.")
+	_kick.rpc_id(sender, "The lobby is full (4/4).")
 
 
 @rpc("authority", "call_remote", "reliable")
