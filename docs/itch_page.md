@@ -20,17 +20,19 @@ a frozen puddle. Push, flip and knock your rivals off the arena. Last bug standi
 
 **9 bugs, each with 2 unique moves:** Rhino Beetle, Mantis, Ant, Firefly, Dragonfly, Ladybug,
 Stag Beetle, Bumblebee, Bombardier.
-**5 modes:** Classic (last on the arena), PvP Brawl (HP + knockouts), Bug Ball (football),
-Sunflower Climb (race), Lily Raft (co-op).
-Matches go to 3 round wins.
+**3 modes:** Classic (last bug on the arena wins), PvP Brawl (health bars + knockouts), Bug Ball (2 vs 2 football).
+Play with friends on one device, add bots, or play online. Matches go to 3 round wins.
 
 **Controls**
 - Player 1: WASD — move · Space — hit · Left Shift — super
 - Player 2: Arrows — move · Enter — hit · Right Shift — super
-- Players 3–4: gamepads
+- Players 3–4: gamepads (left stick — move · A — hit · X — super)
 - Phone: left thumb — joystick, right buttons — HIT and SUPER
+- Esc or the II button — pause, settings, exit to menu
+- Flipped on your back? Press HIT to get up
 
-**Online:** press PLAY ONLINE → CREATE ROOM and send the 4-letter PIN to friends; they type it and press JOIN.
+**Offline:** PLAY OFFLINE → set each slot to PLAYER or BOT → pick a mode and map → CHOOSE BUGS.
+**Online:** PLAY ONLINE → type your name → CREATE ROOM and send the 4-letter PIN to friends; they type it and press JOIN.
 (The first connection can take up to a minute while the free server wakes up.)
 
 **Team (NIS GameJam 2026):** [Имя Фамилия, класс] · [Имя Фамилия, класс] · [Имя Фамилия, класс]
@@ -41,8 +43,8 @@ Made in Godot 4.8. All 3D models are built from shapes in code; all sounds and m
 
 **Bug League («Жучья лига»)** — 3D арена-бои жуков на 2–4 игроков, где физика и есть геймплей.
 Сталкивайте, переворачивайте и выбивайте соперников с листка, пенька, крутящейся тарелки или льда.
-Последний жук на арене побеждает. У каждого из 9 жуков два своих приёма, 5 режимов, матч до 3 побед.
-Управление: P1 — WASD, Space, Left Shift; P2 — стрелки, Enter, Right Shift; P3–P4 — геймпады.
+Последний жук на арене побеждает. У каждого из 9 жуков два своих приёма, 3 режима, боты, матч до 3 побед.
+Управление: P1 — WASD, Space, Left Shift; P2 — стрелки, Enter, Right Shift; P3–P4 — геймпады (A — удар, X — суперсила). Esc — пауза.
 Онлайн: PLAY ONLINE → CREATE ROOM, друзья вводят код из 4 букв.
 
 ## Загрузка (по инструкции организаторов)
@@ -50,7 +52,7 @@ Made in Godot 4.8. All 3D models are built from shapes in code; all sounds and m
 2. itch.io → Upload new project → Kind of project: **HTML**.
 3. Uploads: `bugleague-web.zip` → галочка **This file will be played in the browser**.
    Ещё по желанию: `bugleague-windows.zip` (отметить Windows), `bugleague-macos.zip`, `bugleague-linux.zip`.
-4. Embed options: Viewport **1920×1080** (или 1280×720), галочки **Mobile friendly** и **Fullscreen button**.
-5. Скриншоты: 3–5 штук (меню, бой, выбор жука, режимы). Cover image: 630×500.
+4. Embed options: Viewport **1280×720**, галочки **Mobile friendly** и **Fullscreen button**.
+5. Cover image: `docs/itch/cover_630x500.png`. Screenshots: остальные картинки из `docs/itch/` (меню, бой PVP, CLASSIC, BUG BALL, выбор жука).
 6. Visibility: **Public** → Save.
 7. Страница джема https://itch.io/jam/nis-gamejam-2026 → Submit your project → тема «Физика — главная механика».

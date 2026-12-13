@@ -122,6 +122,7 @@ res://
 - [x] Новое меню: логотип-эмблема, кнопки по центру, ввод PIN, настройки, лобби с характеристиками, матч до 3 побед
 - [x] Угрозы: капли дождя и кроссовок на аренах CLASSIC/PVP (`uses_hazards()`); лист кренится под весом; замедленный повтор финального удара
 - [x] Режим BUG BALL (гонка и плот убраны); телефоны и веб-версия
-- [x] Меню: заставка-бой на крышке, PLAY ONLINE / PLAY OFFLINE, в оффлайне слоты PLAYER / BOT / пусто (`GameManager.set_local_slot`, бот — `BaseBug._bot_input`), выбор карты (`GameManager.map_choice`), ник в онлайне (`Settings.nickname`, `GameManager.display_name`)
+- [x] Меню: жук-амбассадор слева (наведение/клик — анимация, можно крутить), PLAY ONLINE / PLAY OFFLINE справа снизу, в оффлайне слоты PLAYER / BOT / пусто (`GameManager.set_local_slot`, бот — `BaseBug._bot_input`), выбор карты (`GameManager.map_choice`), ник в онлайне (`Settings.nickname`, `GameManager.display_name`)
 - [x] Звук: эффекты на все события, свои суперсилы у каждого жука, музыка меню и боя
-- [ ] Карта сада, сборка
+- [x] Сборки: `.github/workflows/release.yml` → GitHub Releases «latest» (web/windows/macos/linux); текст и картинки для itch — `docs/itch_page.md`, `docs/itch/`
+- [ ] Карта сада
