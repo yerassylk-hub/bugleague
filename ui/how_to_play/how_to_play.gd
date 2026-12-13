@@ -188,10 +188,16 @@ func _controls_tile() -> PanelContainer:
 	for cap: String in ["", "MOVE", "HIT", "SUPER"]:
 		var c := UiStyle.label(cap, 15, UiStyle.MUTED)
 		grid.add_child(c)
-	_controls_row(grid, 1, ["WASD", "SPACE", "L-SHIFT"])
-	_controls_row(grid, 2, ["ARROWS", "ENTER", "R-SHIFT"])
-	_controls_row(grid, 3, ["STICK", "A", "X"])
-	var note := UiStyle.label("P3–P4: gamepads", 17, UiStyle.MUTED)
+	var note_text := "P3–P4: gamepads"
+	if TouchControls.enabled:
+		# Телефон: джойстик там, где коснулся пальцем, справа кнопки.
+		_controls_row(grid, 1, ["THUMB", "HIT", "SUPER"])
+		note_text = "Touch anywhere on the left to move.\nTwo on one phone: P1 left half, P2 right half."
+	else:
+		_controls_row(grid, 1, ["WASD", "SPACE", "L-SHIFT"])
+		_controls_row(grid, 2, ["ARROWS", "ENTER", "R-SHIFT"])
+		_controls_row(grid, 3, ["STICK", "A", "X"])
+	var note := UiStyle.label(note_text, 17, UiStyle.MUTED)
 	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	body.add_child(note)
 	return parts[0]

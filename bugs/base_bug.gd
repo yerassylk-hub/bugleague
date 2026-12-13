@@ -13,6 +13,8 @@ signal got_up(player_id: int)
 signal ability_used(player_id: int)
 ## Здоровье изменилось (режим PVP). Только на сервере.
 signal damaged(player_id: int, hp: float)
+## Жук нажал атаку (только сервер) — арены со своими правилами (футбол, плот) ловят это.
+signal attacked(bug: BaseBug)
 
 const PLAYER_COLORS: Array[Color] = [
 	Color(1.0, 0.33, 0.3), Color(0.25, 0.6, 1.0), Color(0.35, 0.9, 0.35), Color(1.0, 0.78, 0.15),
@@ -84,8 +86,14 @@ var is_out: bool = false
 ## Какой компьютер управляет жуком (в онлайне). 1 — хост.
 var peer_id: int = 1
 var controls_enabled: bool = true
+## Режим «по краю» (плот на кувшинке): >0 — жук ходит только по окружности этого радиуса вокруг rim_center,
+## смотрит в центр, атака — только сигнал attacked (без ударов), суперсилы нет. Ставит арена (сервер).
+var rim_radius: float = 0.0
+var rim_center: Vector3 = Vector3.ZERO
 ## Витрина в меню: без физики, ввода и сети.
 var showcase: bool = false
+## Скорость для анимации лапок у «призрака» в повторе (там физики нет).
+var replay_velocity: Vector3 = Vector3.ZERO
 var model: BugModel
 ## Рисовать ли стандартный «взмах» при атаке (стрелкам и рывкам он не нужен).
 var attack_swoosh: bool = true
@@ -176,6 +184,9 @@ func _physics_process(delta: float) -> void:
 			_get_up()
 		return
 	if _stun_timer > 0.0:
+		return
+	if rim_radius > 0.0:
+		_rim_move(dir, attack_pressed, delta)
 		return
 
 	if dir != Vector2.ZERO:
@@ -385,7 +396,7 @@ func player_color() -> Color:
 
 
 func get_visual_velocity() -> Vector3:
-	return Vector3.ZERO if showcase else sync_velocity
+	return replay_velocity if showcase else sync_velocity
 
 
 ## Куда смотрит жук (единичный вектор в плоскости XZ).
@@ -463,6 +474,9 @@ func _demo_input() -> Dictionary:
 		if d < best:
 			best = d
 			target = other
+	if rim_radius > 0.0:
+		var tt := Time.get_ticks_msec() / 1000.0 + player_id * 1.7
+		return {"dir": Vector2(sin(tt * 0.6), cos(tt * 0.45)), "attack": fmod(tt, 0.9) < 0.1, "ability": false}
 	if target == null:
 		return {"dir": Vector2.ZERO, "attack": false, "ability": false}
 	var to := target.global_position - global_position
@@ -479,12 +493,33 @@ func is_helpless() -> bool:
 	return is_flipped or _stun_timer > 0.0
 
 
+## Движение только по окружности: касательная часть ввода двигает, радиальная гасится пружиной.
+func _rim_move(dir: Vector2, attack_pressed: bool, delta: float) -> void:
+	var rel := global_position - rim_center
+	rel.y = 0.0
+	var out := rel.normalized() if rel.length() > 0.01 else Vector3.FORWARD
+	var tangent := Vector3(-out.z, 0.0, out.x)
+	var d3 := Vector3(dir.x, 0.0, dir.y)
+	var along := d3.dot(tangent)
+	var v_along := linear_velocity.dot(tangent)
+	if absf(along) > 0.1 and v_along * signf(along) < max_speed * 0.8:
+		apply_central_force(tangent * signf(along) * move_force)
+	var radial_err := rel.length() - rim_radius
+	var v_rad := linear_velocity.dot(out)
+	apply_central_force(-out * (radial_err * 60.0 + v_rad * 12.0) * mass)
+	facing_yaw = lerp_angle(facing_yaw, atan2(-out.x, -out.z), 1.0 - exp(-12.0 * delta))
+	if attack_pressed and _attack_timer <= 0.0:
+		_attack_timer = attack_cooldown
+		attacked.emit(self)
+
+
 func _try_attack() -> void:
 	if _attack_timer > 0.0:
 		return
 	_attack_timer = attack_cooldown
 	_fx.rpc("attack", Vector3.ZERO)
 	primary_attack()
+	attacked.emit(self)
 
 
 func _get_up() -> void:
