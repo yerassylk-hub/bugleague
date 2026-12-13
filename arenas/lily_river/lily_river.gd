@@ -634,3 +634,8 @@ func animate_world(delta: float) -> void:
 	_tilt = _tilt.lerp(lean, 1.0 - exp(-3.0 * delta))
 	_pad_look.rotation = Vector3(_tilt.y + sin(_t * 1.7) * 0.015, 0.0, -_tilt.x + sin(_t * 1.3) * 0.015)
 	_pad_look.position.y = sin(_t * 2.1) * 0.04
+
+
+## Угрозы (дождь, кроссовок) только для CLASSIC/PVP.
+func uses_hazards() -> bool:
+	return false

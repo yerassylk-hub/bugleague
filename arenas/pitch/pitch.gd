@@ -232,3 +232,8 @@ func _wall(pos: Vector3, size: Vector3, color: Color) -> void:
 	var mesh := BoxMesh.new()
 	mesh.size = size
 	Decor.mesh(body, mesh, color, Vector3.ZERO, Vector3.ONE, Vector3.ZERO, 0.15)
+
+
+## Угрозы (дождь, кроссовок) только для CLASSIC/PVP.
+func uses_hazards() -> bool:
+	return false

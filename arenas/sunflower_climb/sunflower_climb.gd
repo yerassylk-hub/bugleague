@@ -286,3 +286,8 @@ func build_world() -> void:
 	_slider(-35.5, 2.0, 1.4, 4.0)
 	_sweeper(Vector3(-1.5, 0, -42.0), 3.4, 1.9)
 	_sweeper(Vector3(1.5, 0, -46.0), 3.4, -1.7)
+
+
+## Угрозы (дождь, кроссовок) только для CLASSIC/PVP.
+func uses_hazards() -> bool:
+	return false

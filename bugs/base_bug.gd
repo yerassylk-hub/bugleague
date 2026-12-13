@@ -92,6 +92,8 @@ var rim_radius: float = 0.0
 var rim_center: Vector3 = Vector3.ZERO
 ## Витрина в меню: без физики, ввода и сети.
 var showcase: bool = false
+## Скорость для анимации лапок у «призрака» в повторе (там физики нет).
+var replay_velocity: Vector3 = Vector3.ZERO
 var model: BugModel
 ## Рисовать ли стандартный «взмах» при атаке (стрелкам и рывкам он не нужен).
 var attack_swoosh: bool = true
@@ -394,7 +396,7 @@ func player_color() -> Color:
 
 
 func get_visual_velocity() -> Vector3:
-	return Vector3.ZERO if showcase else sync_velocity
+	return replay_velocity if showcase else sync_velocity
 
 
 ## Куда смотрит жук (единичный вектор в плоскости XZ).
