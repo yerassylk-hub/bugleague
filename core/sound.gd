@@ -12,7 +12,8 @@ const SFX_DIR := "res://audio/sfx/"
 const SFX_NAMES: Array[String] = [
 	"attack", "hit_1", "hit_2", "hit_3", "flip", "get_up", "stun", "spawn", "knock_out", "land",
 	"ability", "ability_rhino_beetle", "ability_mantis", "parried", "ability_ant", "ability_firefly",
-	"ability_dragonfly", "ui_hover", "ui_click", "ui_lock", "count", "go", "title", "tick", "victory", "draw",
+	"ability_dragonfly", "ability_ladybug", "ability_stag_beetle", "ability_bumblebee",
+	"ability_bombardier", "pickup", "shot", "ui_hover", "ui_click", "ui_lock", "count", "go", "title", "tick", "victory", "draw",
 ]
 const HITS: Array[String] = ["hit_1", "hit_2", "hit_3"]
 const MUSIC: Dictionary = {
@@ -93,7 +94,7 @@ func play(sound: String, volume_db: float = 0.0, pitch: float = 1.0, pitch_jitte
 	_last_played[sound] = now
 	var p := _free_voice()
 	p.stream = stream
-	p.volume_db = volume_db
+	p.volume_db = volume_db + sfx_volume_db
 	p.pitch_scale = maxf(pitch * (1.0 + randf_range(-pitch_jitter, pitch_jitter)), 0.05)
 	p.play()
 
@@ -134,6 +135,12 @@ func bug_fx(bug: BaseBug, kind: String) -> void:
 			play("flip", 0.0, pitch)
 		"get_up":
 			play("get_up", -2.0, pitch)
+		"tossed":
+			play("flip", 0.0, pitch * 0.9)
+		"powerup_heal", "powerup_speed", "powerup_power", "powerup_super":
+			play("pickup")
+		"shot":
+			play("shot", -3.0, 1.0, 0.1)
 
 
 # --- Раунд (зовёт арена на всех компьютерах) ----------------------------------------------
@@ -188,7 +195,7 @@ func _update_music(delta: float) -> void:
 	for i in _music.size():
 		var p := _music[i]
 		if i == _music_active:
-			p.volume_db = move_toward(p.volume_db, _duck, delta * fade_speed)
+			p.volume_db = move_toward(p.volume_db, _duck + music_volume_db, delta * fade_speed)
 			p.pitch_scale = move_toward(p.pitch_scale, _music_pitch, delta * 0.15)
 		elif p.playing:
 			p.volume_db = move_toward(p.volume_db, -40.0, delta * fade_speed)
@@ -198,14 +205,15 @@ func _update_music(delta: float) -> void:
 
 # --- Внутреннее ----------------------------------------------------------------------------
 
-func _ensure_bus(bus_name: String, volume_db: float) -> void:
+func _ensure_bus(bus_name: String, _volume_db: float) -> void:
 	var idx := AudioServer.get_bus_index(bus_name)
 	if idx == -1:
 		AudioServer.add_bus()
 		idx = AudioServer.bus_count - 1
 		AudioServer.set_bus_name(idx, bus_name)
 		AudioServer.set_bus_send(idx, "Master")
-	AudioServer.set_bus_volume_db(idx, volume_db)
+		AudioServer.set_bus_volume_db(idx, 0.0)
+	# Громкость шины задаёт Settings (ползунки в меню); volume_db — базовый уровень плееров.
 
 
 func _free_voice() -> AudioStreamPlayer:
@@ -233,3 +241,11 @@ func _on_node_added(node: Node) -> void:
 	button.mouse_entered.connect(func() -> void:
 		if not button.disabled and _scene_time > 0.3:
 			play("ui_hover", -4.0, 1.0, 0.08))
+
+
+func _exit_tree() -> void:
+	# Отпускаем звуки при выходе, иначе Godot пишет «resources still in use at exit».
+	_streams.clear()
+	for p: AudioStreamPlayer in _pool + _music:
+		p.stop()
+		p.stream = null

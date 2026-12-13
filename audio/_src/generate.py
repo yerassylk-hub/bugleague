@@ -336,6 +336,54 @@ def sfx_ability():
     return mix((rise, 0, 0.5), (whoosh(0.3, 600, 3000), 0, 0.5))
 
 
+def sfx_ability_ladybug():
+    d = 0.9
+    t = tt(d)
+    f = 180 + 90 * np.sin(2 * np.pi * 9 * t)
+    whir = filt(osc(f, d, "saw"), "lp", 1600) * np.sin(np.pi * t / d) ** 0.7
+    air = sweep_bp(noise(d), 600 + 500 * np.sin(2 * np.pi * 9 * t) ** 2, 1.2) * np.sin(np.pi * t / d)
+    return mix((whir, 0, 0.5), (air, 0, 0.8), (woodblock(900, 0.08), 0, 0.4))
+
+
+def sfx_ability_stag():
+    d = 0.5
+    clamp = mix((woodblock(700, 0.09), 0, 0.9), (woodblock(1050, 0.08), 0.05, 0.7))
+    toss = whoosh(0.4, 250, 2500, 1.1)
+    thud = osc(glide(140, 55, 0.2), 0.2) * env(0.2, 0.002, 0.06)
+    return mix((clamp, 0, 0.8), (toss, 0.08, 0.8), (thud, 0.42, 0.9), (sfx_hit(2), 0.42, 0.4))
+
+
+def sfx_ability_bumblebee():
+    d = 1.0
+    t = tt(d)
+    buzz = filt(osc(150 + 40 * t, d, "saw"), "lp", 1800) * (0.6 + 0.4 * np.sin(2 * np.pi * 45 * t)) * np.minimum(t / 0.6, 1)
+    swirl = sweep_bp(noise(d), 400 + 1200 * t, 1.0) * np.minimum(t / 0.5, 1)
+    pop = mix((kick(0.25), 0, 1.0), (filt(noise(0.15), "bp", (800, 4000)) * env(0.15, 0.001, 0.03), 0, 0.6))
+    return mix((buzz[: n_of(0.75)], 0, 0.45), (swirl[: n_of(0.75)], 0, 0.5), (pop, 0.72, 0.9))
+
+
+def sfx_ability_bombardier():
+    d = 0.7
+    t = tt(d)
+    steam = filt(noise(d), "hp", 1500) * env(d, 0.005, 0.25)
+    boom = osc(glide(110, 45, 0.3), 0.3) * env(0.3, 0.001, 0.1)
+    rocket = whoosh(0.5, 2500, 400, 1.4)
+    return mix((boom, 0, 0.9), (steam, 0, 0.6), (rocket, 0.05, 0.6))
+
+
+def sfx_pickup():
+    parts = []
+    for i, m in enumerate((79, 83, 86, 91)):
+        parts.append((bell(midi(m), 0.35), i * 0.05, 0.3))
+    return mix(*parts)
+
+
+def sfx_shot():
+    d = 0.18
+    pew = osc(glide(2200, 500, d), d, "tri") * env(d, 0.001, 0.06)
+    return mix((pew, 0, 0.7), (filt(noise(0.05), "hp", 5000) * env(0.05, 0.0005, 0.01), 0, 0.3))
+
+
 def sfx_ui_hover():
     d = 0.05
     return osc(1900, d) * env(d, 0.001, 0.01)
@@ -423,6 +471,12 @@ SFX = {
     "ability_ant": (sfx_ability_ant, 0.65),
     "ability_firefly": (sfx_ability_firefly, 0.6),
     "ability_dragonfly": (sfx_ability_dragonfly, 0.7),
+    "ability_ladybug": (sfx_ability_ladybug, 0.7),
+    "ability_stag_beetle": (sfx_ability_stag, 0.85),
+    "ability_bumblebee": (sfx_ability_bumblebee, 0.8),
+    "ability_bombardier": (sfx_ability_bombardier, 0.8),
+    "pickup": (sfx_pickup, 0.6),
+    "shot": (sfx_shot, 0.5),
     "ui_hover": (sfx_ui_hover, 0.25),
     "ui_click": (sfx_ui_click, 0.55),
     "ui_lock": (sfx_ui_lock, 0.6),
@@ -560,13 +614,20 @@ def normalize(sig, peak):
 
 
 def main():
+    """Без аргументов — всё; иначе только перечисленные звуки: python3 generate.py pickup shot"""
+    import sys
+    only = set(sys.argv[1:])
     os.makedirs(SFX_DIR, exist_ok=True)
     os.makedirs(MUSIC_DIR, exist_ok=True)
     for name, (fn, peak) in SFX.items():
+        if only and name not in only:
+            continue
         sig = fade(normalize(fn(), peak), 0.0005, 0.01)
         write_wav(os.path.join(SFX_DIR, name + ".wav"), sig)
         print("sfx", name, f"{len(sig) / SR:.2f}s")
     for name, fn in (("battle", music_battle), ("menu", music_menu)):
+        if only and name not in only:
+            continue
         buf = normalize(fn(), 0.8)
         with tempfile.TemporaryDirectory() as tmp:
             wav = os.path.join(tmp, name + ".wav")

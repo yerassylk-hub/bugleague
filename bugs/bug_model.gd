@@ -454,6 +454,7 @@ func hop_to(height: float, up_time: float, down_time: float) -> void:
 func play(kind: String, v: Vector3 = Vector3.ZERO) -> void:
 	if _ko or not is_inside_tree():
 		return
+	Sound.bug_fx(bug, kind)
 	match kind:
 		"attack":
 			_anim_attack()
@@ -613,6 +614,7 @@ func _update_eyes(delta: float, dizzy: bool) -> void:
 
 func _on_flip(flipped: bool) -> void:
 	_was_flipped = flipped
+	Sound.bug_fx(bug, "flip" if flipped else "get_up")
 	_squash = Vector3(1.25, 0.75, 1.25)
 	if flipped:
 		hop_to(1.1, 0.2, 0.4)

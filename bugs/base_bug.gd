@@ -535,6 +535,7 @@ func _fx(kind: String, v: Vector3) -> void:
 	match kind:
 		"shot":
 			_spawn_shot_fx(v)
+			Sound.bug_fx(self, "shot")
 			return
 		"shot_end":
 			_end_shot_fx(v)

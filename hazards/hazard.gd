@@ -47,6 +47,7 @@ func _process(delta: float) -> void:
 ## Показать тень-предупреждение на земле: растёт и темнеет, кольцо мигает всё чаще.
 ## stretch — вытянуть тень (кроссовок длиннее, чем шире).
 func show_warning(radius: float, stretch: Vector2 = Vector2.ONE) -> void:
+	Sound.play("tick", -5.0, 0.7, 0.0)
 	_warn_radius = radius
 	_warn_t = 0.0
 	_warn_on = true
