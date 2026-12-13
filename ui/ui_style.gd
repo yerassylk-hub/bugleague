@@ -20,6 +20,8 @@ const TITLE_FONT_NAMES: Array[String] = ["Fredoka", "Lilita One", "Arial Rounded
 const CUSTOM_FONT: String = "res://art/fonts/ui.ttf"
 const SYMBOL_FONT_NAMES: Array[String] = ["Segoe UI Symbol", "Segoe UI", "Apple Symbols", "Noto Sans Symbols 2", "DejaVu Sans", "Arial Unicode MS", "Arial"]
 const CUSTOM_TITLE_FONT: String = "res://art/fonts/title.ttf"
+## Значки ★ ✓ ◀ ▶ ♛ ‹ › — кусочек DejaVu Sans Bold (лицензия в art/fonts/LICENSE-DejaVu.txt).
+const SYMBOL_FONT: String = "res://art/fonts/symbols.ttf"
 
 static var _font: Font
 static var _title_font: Font
@@ -44,10 +46,14 @@ static func _make_font(custom: String, names: Array[String], weight: int, spacin
 	if ResourceLoader.exists(custom):
 		base = load(custom)
 		# В своём шрифте нет значков (★ ✓ ◀ ▶ ♛ ‹ ›): берём их из системного.
+		# Сначала свой файл со значками (в браузере системных шрифтов нет), потом системный.
 		var symbols := SystemFont.new()
 		symbols.font_names = PackedStringArray(SYMBOL_FONT_NAMES)
 		symbols.font_weight = weight
-		var fb: Array[Font] = [symbols]
+		var fb: Array[Font] = []
+		if ResourceLoader.exists(SYMBOL_FONT):
+			fb.append(load(SYMBOL_FONT))
+		fb.append(symbols)
 		base.fallbacks = fb
 	else:
 		var sf := SystemFont.new()

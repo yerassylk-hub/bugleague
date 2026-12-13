@@ -895,6 +895,7 @@ func _build_center(root: Control) -> void:
 	var quit := UiStyle.button("QUIT", UiStyle.STONE, 24)
 	quit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	quit.pressed.connect(func() -> void: get_tree().quit())
+	quit.visible = not OS.has_feature("web")  # в браузере выйти нельзя
 	row.add_child(quit)
 	home.add_child(UiStyle.label("%d BUGS  ·  %d ARENAS  ·  %d MODES  ·  FIRST TO %d WINS" % [
 		BugCatalog.IDS.size(), GameManager.ARENAS.size(), GameManager.MODE_IDS.size(), GameManager.wins_to_win], 17, UiStyle.MUTED))
@@ -940,6 +941,7 @@ func _build_center(root: Control) -> void:
 	lan.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lan.tooltip_text = "Host by IP for friends on the same Wi‑Fi: they type your IP in the PIN box."
 	lan.pressed.connect(_on_lan)
+	lan.visible = not OS.has_feature("web")  # в браузере нет соединений по IP
 	orow.add_child(lan)
 
 	# --- Один компьютер: игроки и режим.
@@ -957,7 +959,8 @@ func _build_center(root: Control) -> void:
 	prow.add_child(_players_label)
 	prow.add_child(plus)
 	_mode_selector(local)
-	local.add_child(UiStyle.label("P1: WASD · SPACE · L-SHIFT      P2: ARROWS · ENTER · R-SHIFT\nP3–P4: GAMEPADS", 16, UiStyle.MUTED))
+	local.add_child(UiStyle.label("TOUCH: LEFT THUMB MOVES · RIGHT BUTTONS HIT AND SUPER" if TouchControls.enabled
+		else "P1: WASD · SPACE · L-SHIFT      P2: ARROWS · ENTER · R-SHIFT\nP3–P4: GAMEPADS", 16, UiStyle.MUTED))
 	var lrow := _row(local)
 	var lback := UiStyle.button("BACK", UiStyle.STONE, 24)
 	lback.pressed.connect(_go.bind("home"))
