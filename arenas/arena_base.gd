@@ -23,6 +23,8 @@ extends Node3D
 @export var edge_zone: float = 1.8
 ## Доля цепкости у перевёрнутого или оглушённого жука (его легче столкнуть).
 @export_range(0.0, 1.0) var edge_grip_helpless: float = 0.4
+## Доля цепкости в PVP (там вытолкнуть легче).
+@export_range(0.0, 1.0) var edge_grip_pvp: float = 0.35
 @export_group("")
 ## Длительность раунда в секундах.
 @export var round_duration: float = 75.0
@@ -170,6 +172,8 @@ func _edge_grip(b: BaseBug) -> void:
 	if b.is_helpless():
 		k *= edge_grip_helpless
 	k *= clampf((_time_left - 5.0) / edge_grip_fade, 0.0, 1.0)
+	if GameManager.uses_hp():
+		k *= edge_grip_pvp
 	b.apply_central_force(-dir * edge_grip * k * b.mass)
 
 
