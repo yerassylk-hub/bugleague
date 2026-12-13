@@ -75,7 +75,7 @@ func on_model_fx(m: BugModel, kind: String) -> void:
 @export_group("Искра")
 @export var spark_speed: float = 13.0
 @export var spark_range: float = 7.0
-@export var spark_impulse: float = 5.5
+@export var spark_impulse: float = 6.0
 @export var spark_stun: float = 0.25
 
 

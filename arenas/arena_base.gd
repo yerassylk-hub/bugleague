@@ -13,6 +13,17 @@ extends Node3D
 @export var map_title: String = "ARENA"
 ## Радиус пола: за его краем жук вылетает.
 @export var floor_radius: float = 7.7
+
+@export_group("Край арены")
+## Сила, с которой жук цепляется лапками за край (тормозит движение наружу).
+@export var edge_grip: float = 40.0
+## За сколько секунд до конца раунда лапки начинают скользить (к концу цепкости нет совсем — чтобы не было ничьих).
+@export var edge_grip_fade: float = 25.0
+## За сколько метров до края жук начинает цепляться.
+@export var edge_zone: float = 1.8
+## Доля цепкости у перевёрнутого или оглушённого жука (его легче столкнуть).
+@export_range(0.0, 1.0) var edge_grip_helpless: float = 0.4
+@export_group("")
 ## Длительность раунда в секундах.
 @export var round_duration: float = 75.0
 @export var countdown_from: int = 3
@@ -61,6 +72,7 @@ func _ready() -> void:
 	bounds.body_exited.connect(_on_body_exited)
 	GameManager.peer_left.connect(_on_peer_left)
 	build_world()
+	_optimize_shadows()
 	_build_mode_props()
 	hud.set_mode(GameManager.mode_title(), GameManager.mode_hint())
 	if not multiplayer.is_server():
@@ -124,7 +136,41 @@ func _physics_process(delta: float) -> void:
 		if _fighting and not is_on_floor(b.global_position):
 			b.knock_out()
 			continue
+		_edge_grip(b)
 		arena_physics(b, delta)
+
+
+## Тени нужны только на самой арене. Декор вокруг (камыши, грибы, облака, кусты) их не отбрасывает:
+## каждая такая тень — ещё несколько проходов отрисовки, на слабых ноутбуках это заметно.
+func _optimize_shadows() -> void:
+	if sun.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS:
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	var limit := floor_radius + 2.5
+	for n: Node in find_children("*", "GeometryInstance3D", true, false):
+		var g := n as GeometryInstance3D
+		if bugs_root.is_ancestor_of(g):
+			continue
+		var c := g.global_transform * g.get_aabb().get_center()
+		if Vector2(c.x, c.z).length() > limit or c.y < -1.5 or c.y > 6.0:
+			g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+## У края жук цепляется лапками: движение наружу тормозится. Вылететь можно
+## только от сильного удара или когда жук беспомощен (на спине / оглушён).
+func _edge_grip(b: BaseBug) -> void:
+	var v := Vector3(b.linear_velocity.x, 0.0, b.linear_velocity.z)
+	var spd := v.length()
+	if spd < 0.2:
+		return
+	var dir := v / spd
+	var pos := b.global_position
+	if is_on_floor(pos + dir * edge_zone):
+		return
+	var k := 1.0 if not is_on_floor(pos + dir * edge_zone * 0.5) else 0.5
+	if b.is_helpless():
+		k *= edge_grip_helpless
+	k *= clampf((_time_left - 5.0) / edge_grip_fade, 0.0, 1.0)
+	b.apply_central_force(-dir * edge_grip * k * b.mass)
 
 
 ## Тряска камеры (вызывается эффектами через группу «arena»).
@@ -211,16 +257,14 @@ func _on_knocked_out(pid: int) -> void:
 
 ## Время вышло: в CLASSIC — ничья, в PVP побеждает тот, у кого больше всего здоровья (в долях).
 func _on_time_up() -> void:
-	if not GameManager.uses_hp():
-		_end_round(0, true)
-		return
+	# PVP: у кого больше доли HP. CLASSIC: кого меньше всего били.
 	var winner := 0
-	var best := -1.0
+	var best := -INF
 	for c in bugs_root.get_children():
 		var b := c as BaseBug
 		if b == null or b.is_out:
 			continue
-		var r := b.hp / maxf(b.max_hp, 1.0)
+		var r := b.hp / maxf(b.max_hp, 1.0) if GameManager.uses_hp() else -b.hits_taken
 		if r > best + 0.001:
 			best = r
 			winner = b.player_id
@@ -238,6 +282,14 @@ func _end_round(winner: int, timed_out: bool) -> void:
 	GameManager.add_win(winner)
 	_round_over.rpc(winner, timed_out)
 	await get_tree().create_timer(restart_delay + (1.5 if GameManager.is_match_over() else 0.0)).timeout
+	if not is_inside_tree():
+		return
+	# Сначала убираем жуков и даём сети разослать их удаление, потом грузим новую арену.
+	# Иначе удаление приходит клиентам уже после смены сцены (ошибка on_despawn_receive).
+	for c in bugs_root.get_children():
+		c.queue_free()
+	await get_tree().process_frame
+	await get_tree().process_frame
 	if is_inside_tree():
 		GameManager.next_round()
 

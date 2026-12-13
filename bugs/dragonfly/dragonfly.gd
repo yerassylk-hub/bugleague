@@ -133,7 +133,7 @@ func _wind_streak(root: Node, from: Vector3, dir: Vector3, delay: float) -> void
 @export_group("Рывок-разрез")
 @export var dash_impulse: float = 7.5
 @export var dash_time: float = 0.25
-@export var slice_impulse: float = 5.0
+@export var slice_impulse: float = 6.5
 
 var _dash: float = 0.0
 var _sliced: Array[BaseBug] = []

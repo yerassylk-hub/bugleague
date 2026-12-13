@@ -7,7 +7,7 @@ extends BaseBug
 @export var spin_time: float = 1.4
 ## Радиус отскока от края панциря.
 @export var spin_reach: float = 0.55
-@export var spin_impulse: float = 7.5
+@export var spin_impulse: float = 8.5
 ## Один и тот же жук отлетает не чаще чем раз в N секунд.
 @export var spin_hit_every: float = 0.35
 @export var spin_speed_bonus: float = 1.35
@@ -121,7 +121,7 @@ func on_model_fx(m: BugModel, kind: String) -> void:
 
 @export_group("Удар панцирем")
 @export var bump_reach: float = 0.6
-@export var bump_impulse: float = 5.0
+@export var bump_impulse: float = 6.0
 
 
 func _init() -> void:

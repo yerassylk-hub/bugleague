@@ -19,6 +19,7 @@ physics_material_override = SubResource("PhysicsMaterial_shell")
 gravity_scale = 0.0
 linear_damp = 4.0
 script = ExtResource("1_bug")
+flip_speed_threshold = 11.0
 body_radius = 0.55
 move_force = 30.0
 max_speed = 6.6

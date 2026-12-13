@@ -46,16 +46,20 @@ const PLAYER_COLORS: Array[Color] = [
 @export var reference_mass: float = 1.0
 ## На сколько секунд быстрее встаёт за каждое нажатие атаки.
 @export var mash_bonus: float = 0.12
-@export var flipped_linear_damp: float = 1.0
+## Торможение на спине: жук скользит по панцирю, но не улетает через всю арену от одного удара.
+@export var flipped_linear_damp: float = 2.5
+## Сколько секунд после того, как встал, жука нельзя снова перевернуть
+## (иначе соперник переворачивает его раз за разом, и он не успевает ничего сделать).
+@export var get_up_grace: float = 0.6
 
 @export_group("Суперсила")
 @export var ability_cooldown: float = 4.0
 
 @export_group("Здоровье (режим PVP)")
-## 0 — считается от массы: 60 + 40 × масса (тяжёлые живучее).
+## 0 — считается от массы: 80 + 40 × масса (тяжёлые живучее).
 @export var max_hp: float = 0.0
 ## Сколько HP отнимает единица импульса толчка.
-@export var damage_per_impulse: float = 1.6
+@export var damage_per_impulse: float = 0.4
 ## Удар по перевёрнутому жуку больнее.
 @export var flipped_damage_mult: float = 1.4
 
@@ -68,6 +72,8 @@ var is_flipped: bool = false
 var facing_yaw: float = 0.0
 var sync_velocity: Vector3 = Vector3.ZERO
 var hp: float = 100.0
+## Сколько силы ударов жук получил за раунд (только сервер). В CLASSIC по таймеру побеждает тот, кого били меньше.
+var hits_taken: float = 0.0
 ## Усиления от бонусов на арене (секунд осталось). Синхронизируются для эффектов.
 var speed_boost: float = 0.0
 var power_boost: float = 0.0
@@ -88,6 +94,7 @@ var _attack_timer: float = 0.0
 var _ability_timer: float = 0.0
 var _flip_timer: float = 0.0
 var _stun_timer: float = 0.0
+var _grace_timer: float = 0.0
 var _normal_linear_damp: float = 0.0
 ## Летящие снаряды (на сервере): {pos, dir, left, speed, impulse, stun}
 var _shots: Array[Dictionary] = []
@@ -118,7 +125,7 @@ func _ready() -> void:
 	axis_lock_angular_z = true
 	_normal_linear_damp = linear_damp
 	if max_hp <= 0.0:
-		max_hp = roundf(60.0 + 40.0 * mass)
+		max_hp = roundf(80.0 + 40.0 * mass)
 	hp = max_hp
 	model = BugModel.new()
 	model.bug = self
@@ -146,6 +153,7 @@ func _physics_process(delta: float) -> void:
 	_attack_timer = maxf(_attack_timer - delta, 0.0)
 	_ability_timer = maxf(_ability_timer - delta, 0.0)
 	_stun_timer = maxf(_stun_timer - delta, 0.0)
+	_grace_timer = maxf(_grace_timer - delta, 0.0)
 	if is_out:
 		return
 
@@ -197,6 +205,7 @@ func push(direction: Vector3, force: float) -> void:
 	_fx.rpc("hit", direction)
 	if not is_flipped and force / mass >= flip_speed_threshold:
 		flip_over()
+	hits_taken += force
 	if GameManager.uses_hp():
 		take_damage(force * damage_per_impulse * (flipped_damage_mult if was_flipped else 1.0))
 
@@ -240,7 +249,7 @@ func power_mult() -> float:
 
 ## Перевернуть на спину. Встаёт сам через get_up_time × (масса / reference_mass).
 func flip_over() -> void:
-	if is_flipped or is_out:
+	if is_flipped or is_out or _grace_timer > 0.0:
 		return
 	is_flipped = true
 	_flip_timer = get_up_time * mass / reference_mass
@@ -460,6 +469,11 @@ func _demo_input() -> Dictionary:
 	}
 
 
+## Беспомощен ли жук (на спине или оглушён) — такого легче столкнуть с арены.
+func is_helpless() -> bool:
+	return is_flipped or _stun_timer > 0.0
+
+
 func _try_attack() -> void:
 	if _attack_timer > 0.0:
 		return
@@ -471,6 +485,7 @@ func _try_attack() -> void:
 func _get_up() -> void:
 	is_flipped = false
 	linear_damp = _normal_linear_damp
+	_grace_timer = get_up_grace
 	got_up.emit(player_id)
 
 
