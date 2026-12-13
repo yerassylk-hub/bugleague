@@ -78,7 +78,7 @@ func _ready() -> void:
 	mp.border_width_left = 6
 	mp.border_color = UiStyle.ACCENT
 	_mode_panel.add_theme_stylebox_override("panel", mp)
-	_mode_panel.position = Vector2(32, 28)
+	_mode_panel.position = Vector2(32, 132)  # под карточками игроков, чтобы не закрывать их
 	_mode_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_mode_panel)
 	var mv := VBoxContainer.new()

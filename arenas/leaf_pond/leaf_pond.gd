@@ -16,6 +16,10 @@ func _init() -> void:
 	floor_radius = 7.7
 
 
+func scale_arena(s: float) -> void:
+	leaf_radius *= s
+
+
 ## Пол — настоящая форма листа (с кончиком), а не круг: жук на кончике не должен «тонуть».
 func is_on_floor(pos: Vector3) -> bool:
 	var p := Vector2(pos.x, pos.z) / maxf(shrink, 0.01)

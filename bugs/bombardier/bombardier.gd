@@ -89,7 +89,7 @@ func on_model_fx(m: BugModel, kind: String) -> void:
 @export var spray_range: float = 2.3
 @export_range(10.0, 180.0) var spray_arc_deg: float = 70.0
 @export var spray_impulse: float = 5.5
-@export var spray_extra_damage: float = 1.0
+@export var spray_extra_damage: float = 2.0
 
 
 func _init() -> void:

@@ -13,6 +13,8 @@ extends Node3D
 @export var map_title: String = "ARENA"
 ## Радиус пола: за его краем жук вылетает.
 @export var floor_radius: float = 7.7
+## Во сколько раз арена шире, чем задано в её скрипте (пол, зона вылета, точки появления, камера).
+@export var arena_scale: float = 1.3
 
 @export_group("Край арены")
 ## Сила, с которой жук цепляется лапками за край (тормозит движение наружу).
@@ -24,7 +26,7 @@ extends Node3D
 ## Доля цепкости у перевёрнутого или оглушённого жука (его легче столкнуть).
 @export_range(0.0, 1.0) var edge_grip_helpless: float = 0.4
 ## Доля цепкости в PVP (там вытолкнуть легче).
-@export_range(0.0, 1.0) var edge_grip_pvp: float = 0.35
+@export_range(0.0, 1.0) var edge_grip_pvp: float = 0.55
 @export_group("")
 ## Длительность раунда в секундах.
 @export var round_duration: float = 75.0
@@ -73,6 +75,7 @@ func _ready() -> void:
 	spawner.spawn_function = _spawn_bug
 	bounds.body_exited.connect(_on_body_exited)
 	GameManager.peer_left.connect(_on_peer_left)
+	_apply_arena_scale()
 	build_world()
 	_optimize_shadows()
 	_build_mode_props()
@@ -81,7 +84,29 @@ func _ready() -> void:
 		GameManager.notify_arena_ready()
 
 
+## Растянуть арену в arena_scale раз: пол, зону вылета, точки появления и камеру.
+## Арена строит мир по floor_radius уже растянутым.
+func _apply_arena_scale() -> void:
+	var s := arena_scale
+	floor_radius *= s
+	scale_arena(s)
+	var shape := (bounds.get_node("CollisionShape3D") as CollisionShape3D).shape as CylinderShape3D
+	if shape != null:
+		shape = shape.duplicate()
+		shape.radius *= s
+		(bounds.get_node("CollisionShape3D") as CollisionShape3D).shape = shape
+	for m in get_tree().get_nodes_in_group("spawn_points"):
+		if is_ancestor_of(m):
+			(m as Node3D).position *= Vector3(s, 1.0, s)
+	camera_offset *= lerpf(1.0, s, 0.5)
+
+
 # --- Для конкретных арен (переопределяются) ---------------------------------------
+
+## Арена с собственными размерами (не через floor_radius) растягивает их здесь.
+func scale_arena(_s: float) -> void:
+	pass
+
 
 ## Построить мир арены. Пол положить в floor_node.
 func build_world() -> void:
