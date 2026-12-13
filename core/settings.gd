@@ -12,6 +12,8 @@ static var sfx_volume: float = 0.9
 static var screen_shake: float = 1.0
 static var fullscreen: bool = false
 static var vsync: bool = true
+## Ник в онлайн-игре.
+static var nickname: String = ""
 
 
 static func load_and_apply() -> void:
@@ -23,6 +25,7 @@ static func load_and_apply() -> void:
 		screen_shake = cfg.get_value("game", "screen_shake", screen_shake)
 		fullscreen = cfg.get_value("video", "fullscreen", fullscreen)
 		vsync = cfg.get_value("video", "vsync", vsync)
+		nickname = cfg.get_value("game", "nickname", nickname)
 	apply()
 
 
@@ -35,6 +38,7 @@ static func save() -> void:
 	cfg.set_value("game", "screen_shake", screen_shake)
 	cfg.set_value("video", "fullscreen", fullscreen)
 	cfg.set_value("video", "vsync", vsync)
+	cfg.set_value("game", "nickname", nickname)
 	cfg.save(PATH)
 
 

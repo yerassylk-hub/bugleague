@@ -28,6 +28,7 @@ var _starting: bool = false
 
 var _hero_world: Node3D
 var _hero_stand: Node3D
+var _drag_pause: float = 0.0  ## после ручного поворота жук пару секунд не крутится сам
 var _hero_bug: BaseBug
 var _hero_id: String = ""
 var _hero_key: OmniLight3D
@@ -58,8 +59,12 @@ func _ready() -> void:
 	for pid in _pids:
 		var bug_id: String = GameManager.players[pid]["bug"]
 		_cursor[pid] = maxi(BugCatalog.IDS.find(bug_id), 0)
-		_locked[pid] = false
+		_locked[pid] = GameManager.is_bot(pid)  # боты уже выбрали (случайного жука)
 	_focus_pid = _pids[0]
+	for pid in _pids:
+		if not GameManager.is_bot(pid):
+			_focus_pid = pid
+			break
 	_build_ui()
 	_refresh(true)
 	# Плавное появление экрана.
@@ -69,7 +74,9 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	if _hero_stand != null:
-		_hero_stand.rotation.y += hero_spin * delta
+		_drag_pause = maxf(_drag_pause - delta, 0.0)
+		if _drag_pause <= 0.0:
+			_hero_stand.rotation.y += hero_spin * delta
 	if _starting:
 		return
 	if Input.is_action_just_pressed("ui_cancel"):
@@ -77,6 +84,8 @@ func _process(delta: float) -> void:
 		return
 	var changed := false
 	for pid in _pids:
+		if GameManager.is_bot(pid):
+			continue
 		var act := "p%d_" % pid
 		if not _locked[pid]:
 			var step := 0
@@ -96,6 +105,17 @@ func _process(delta: float) -> void:
 			changed = true
 	if changed:
 		_refresh(false)
+
+
+func _on_hero_input(e: InputEvent) -> void:
+	var dx := 0.0
+	if e is InputEventMouseMotion and (e as InputEventMouseMotion).button_mask & MOUSE_BUTTON_MASK_LEFT:
+		dx = (e as InputEventMouseMotion).relative.x
+	elif e is InputEventScreenDrag:
+		dx = (e as InputEventScreenDrag).relative.x
+	if dx != 0.0 and _hero_stand != null:
+		_hero_stand.rotation.y += dx * 0.012
+		_drag_pause = 2.5
 
 
 func _lock(pid: int, on: bool) -> void:
@@ -261,7 +281,8 @@ func _refresh(instant: bool) -> void:
 		var chip: PanelContainer = _player_chips[pid]
 		var lbl: Label = chip.get_node("Text")
 		var bug_name := BugCatalog.display_name(BugCatalog.IDS[int(_cursor[pid])])
-		lbl.text = ("P%d  ✓ %s" if _locked[pid] else "P%d  %s") % [pid, bug_name]
+		var who := "BOT" if GameManager.is_bot(pid) else "P%d" % pid
+		lbl.text = ("%s  ✓ %s" if _locked[pid] else "%s  %s") % [who, bug_name]
 
 
 func _fill_facts(bug_id: String) -> void:
@@ -352,6 +373,9 @@ func _build_ui() -> void:
 	hero.position = Vector2(60, 140)
 	hero.size = Vector2(900, 600)
 	add_child(hero)
+	# Жука на подставке можно крутить: тянуть мышью или пальцем.
+	hero.mouse_default_cursor_shape = Control.CURSOR_DRAG
+	hero.gui_input.connect(_on_hero_input)
 	var svc := SubViewportContainer.new()
 	svc.stretch = true
 	svc.mouse_filter = Control.MOUSE_FILTER_IGNORE

@@ -95,6 +95,7 @@ var _replay_t: float = -1.0
 var _replay_ko: Dictionary = {}
 var _replay_ko_pid: int = 0
 var _replay_focus: Vector3 = Vector3.ZERO
+var _replay_zoom: float = 0.65
 var _replay_ui: CanvasLayer
 
 
@@ -519,7 +520,7 @@ func _round_over(winner: int, timed_out: bool) -> void:
 	if winner == 0:
 		hud.show_banner("TIME'S UP!\nDRAW" if timed_out else "DRAW!", UiStyle.CREAM, true)
 		return
-	var who := "PLAYER %d" % winner
+	var who := GameManager.display_name(winner)
 	if GameManager.online and winner == GameManager.my_player_id():
 		who = "YOU"
 	var s := "" if who == "YOU" else "S"
@@ -666,8 +667,9 @@ func _update_camera(delta: float) -> void:
 	if _replay_t >= 0.0:
 		# Повтор: камера наезжает на место решающего удара.
 		goal = _replay_focus
-		zoom = 0.72
-	_cam_target = _cam_target.lerp(goal, 1.0 - exp(-2.0 * delta))
+		zoom = _replay_zoom
+	var follow := 5.0 if _replay_t >= 0.0 else 2.0  # в повторе камера держит удар плотно
+	_cam_target = _cam_target.lerp(goal, 1.0 - exp(-follow * delta))
 	_cam_zoom = lerpf(_cam_zoom, zoom, 1.0 - exp(-3.0 * delta))
 	zoom = _cam_zoom
 	_shake = move_toward(_shake, 0.0, delta * 2.5)
@@ -890,9 +892,12 @@ func _begin_replay() -> void:
 				_replay_ko[pid] = false
 				_replay_ko_pid = pid
 				_replay_focus = frame[pid]["pos"]
-	_replay_focus = Vector3(_replay_focus.x, 0, _replay_focus.z) * 0.8
 	bugs_root.visible = false
 	_replay_t = 0.0
+	_update_replay(0.0)
+	# Повтор начинается со склейки: камера сразу на месте драки.
+	_cam_target = _replay_focus
+	_cam_zoom = _replay_zoom
 	_show_replay_ui(true)
 	hud.show_banner("REPLAY", UiStyle.CREAM, false)
 
@@ -926,15 +931,36 @@ func _update_replay(delta: float) -> void:
 		g.facing_yaw = lerp_angle(float(fa["yaw"]), float(fb["yaw"]), w)
 		g.is_flipped = bool(fb["flip"])
 		g.replay_velocity = fb["vel"]
-		if pid == _replay_ko_pid:
-			# Камера ведёт того, кто сейчас вылетит.
-			_replay_focus = Vector3(g.position.x, 0, g.position.z) * 0.8
 		# Резкая смена скорости = по жуку попали: та же вспышка, что и в бою.
 		var dv: Vector3 = (fb["vel"] as Vector3) - (fa["vel"] as Vector3)
 		if dv.length() > 5.0 and g.model != null and not g.has_meta("hit_%d" % i):
 			g.set_meta("hit_%d" % i, true)
 			g.model.play("hit", dv)
 			Fx.flash_light(g, g.global_position + Vector3.UP, Color(1, 0.95, 0.7), 3.0, 5.0, 0.25)
+	_replay_track()
+
+
+## Камера повтора: между тем, кто вылетит, и ближайшим к нему (обычно это тот, кто ударил).
+## Чем они ближе, тем крупнее план.
+func _replay_track() -> void:
+	var ko: BaseBug = _replay_ghosts.get(_replay_ko_pid)
+	if ko == null or ko.is_out or not ko.visible:
+		return
+	var near: BaseBug = null
+	var best := 6.0
+	for pid: int in _replay_ghosts:
+		var g: BaseBug = _replay_ghosts[pid]
+		if g == ko or g.is_out or not g.visible:
+			continue
+		var d := g.position.distance_to(ko.position)
+		if d < best:
+			best = d
+			near = g
+	var p := ko.position
+	if near != null:
+		p = p.lerp(near.position, 0.4)
+	_replay_focus = Vector3(p.x, 0, p.z)
+	_replay_zoom = clampf(0.5 + best * 0.06, 0.55, 0.8) if near != null else 0.6
 
 
 func _end_replay() -> void:

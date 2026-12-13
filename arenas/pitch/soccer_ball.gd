@@ -3,8 +3,8 @@ extends RigidBody3D
 ## клиенты получают позицию по сети. Вращение — только картинка, считается по скорости.
 
 @export var radius: float = 0.5
-@export var ball_mass: float = 0.35
-@export var damp: float = 0.75
+@export var ball_mass: float = 0.6
+@export var damp: float = 1.0
 @export var bounce: float = 0.75
 
 var _reset_to: Variant = null

@@ -107,7 +107,7 @@ func _ready() -> void:
 	hint_box.offset_bottom = -22
 	hint_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(hint_box)
-	var hint := UiStyle.pill(Color(UiStyle.INK, 0.6), "Flipped on your back?  Mash ATTACK to get up    ·    Esc  menu", 19, UiStyle.MUTED)
+	var hint := UiStyle.pill(Color(UiStyle.INK, 0.6), "On your back? Press ATTACK to get up        Esc: menu", 19, UiStyle.MUTED)
 	hint_box.add_child(hint)
 
 	GameManager.scores_changed.connect(_rebuild)
@@ -232,7 +232,7 @@ func _rebuild() -> void:
 		names.add_theme_constant_override("separation", -4)
 		names.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		h.add_child(names)
-		var who := UiStyle.label("YOU" if pid == me else "PLAYER %d" % pid, 14, color.lightened(0.25))
+		var who := UiStyle.label("YOU" if pid == me else GameManager.display_name(pid), 14, color.lightened(0.25))
 		who.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		names.add_child(who)
 		var bug := UiStyle.label(BugCatalog.display_name(info["bug"]), 22, UiStyle.CREAM)

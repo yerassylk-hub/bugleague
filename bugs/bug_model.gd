@@ -363,7 +363,8 @@ func _add_player_marker(r: float) -> void:
 	var tag := Label3D.new()
 	tag.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mine := GameManager.online and bug.peer_id == multiplayer.get_unique_id()
-	tag.text = "YOU" if mine else "P%d" % bug.player_id
+	tag.text = "YOU" if mine else ("BOT" if GameManager.is_bot(bug.player_id) else
+		(GameManager.display_name(bug.player_id) if GameManager.online else "P%d" % bug.player_id))
 	tag.font = UiStyle.font()
 	tag.font_size = 56
 	tag.outline_size = 18

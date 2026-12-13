@@ -202,6 +202,18 @@ static func button(text: String, color: Color, size: int = 28) -> Button:
 	return b
 
 
+## Перекрасить кнопку из button() (например, слот игрока: PLAYER / BOT / пусто).
+static func recolor(b: Button, color: Color) -> void:
+	var text_color := INK if color.get_luminance() > 0.55 else CREAM
+	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		b.add_theme_color_override(c, text_color)
+	b.add_theme_stylebox_override("normal", box(color))
+	b.add_theme_stylebox_override("hover", box(color.lightened(0.12)))
+	var pressed := box(color.darkened(0.06), 18, 2)
+	pressed.content_margin_top = 14
+	b.add_theme_stylebox_override("pressed", pressed)
+
+
 ## Круглая кнопка со стрелкой (выбор жука, режима).
 static func round_button(text: String, color: Color, size: int = 26) -> Button:
 	var b := button(text, color, size)
