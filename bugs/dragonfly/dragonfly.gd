@@ -81,6 +81,9 @@ func animate_model(m: BugModel, delta: float) -> void:
 
 
 func on_model_fx(m: BugModel, kind: String) -> void:
+	if kind.begins_with("move"):
+		_move_fx(m, kind)
+		return
 	if kind != "ability":
 		return
 	_gust_anim = 0.35
@@ -122,3 +125,56 @@ func _wind_streak(root: Node, from: Vector3, dir: Vector3, delay: float) -> void
 	tw.parallel().tween_property(mi, "global_position", from + dir * reach, 0.35).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
 	tw.parallel().tween_property(sm, "albedo_color:a", 0.0, 0.35).set_delay(0.12)
 	tw.tween_callback(mi.queue_free)
+
+
+# --- Основной удар: «рывок-разрез» ---------------------------------------------------
+# Короткий рывок вперёд сквозь соперников: всех, кого пролетела, режет крыльями вбок.
+
+@export_group("Рывок-разрез")
+@export var dash_impulse: float = 7.5
+@export var dash_time: float = 0.25
+@export var slice_impulse: float = 5.0
+
+var _dash: float = 0.0
+var _sliced: Array[BaseBug] = []
+
+
+func _init() -> void:
+	attack_cooldown = 0.8
+	attack_swoosh = false
+
+
+func primary_attack() -> void:
+	_dash = dash_time
+	_sliced.clear()
+	apply_central_impulse(get_facing() * dash_impulse)
+	_fx.rpc("move_dash", Vector3.ZERO)
+
+
+func _physics_process(delta: float) -> void:
+	super._physics_process(delta)
+	if _dash <= 0.0:
+		return
+	_dash -= delta
+	for other in _other_bugs():
+		if _sliced.has(other):
+			continue
+		var to_other := other.global_position - global_position
+		to_other.y = 0.0
+		if to_other.length() < body_radius + other.body_radius + 0.35:
+			_sliced.append(other)
+			add_collision_exception_with(other)
+			var side := to_other.normalized() if to_other.length() > 0.01 else get_facing()
+			other.push(side, slice_impulse * power_mult())
+	if _dash <= 0.0:
+		for other in _sliced:
+			if is_instance_valid(other):
+				remove_collision_exception_with(other)
+
+
+func _move_fx(m: BugModel, _kind: String) -> void:
+	_gust_anim = 0.25
+	m.squash(Vector3(0.8, 0.9, 1.4))
+	var root := m.fx_root()
+	for i in 3:
+		_wind_streak(root, global_position + Vector3.UP * 0.4 + get_facing().cross(Vector3.UP) * (i - 1) * 0.3, get_facing(), i * 0.03)

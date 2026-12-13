@@ -82,6 +82,9 @@ func animate_model(m: BugModel, delta: float) -> void:
 
 
 func on_model_fx(m: BugModel, kind: String) -> void:
+	if kind.begins_with("move"):
+		_move_fx(m, kind)
+		return
 	if kind != "ability":
 		return
 	_clamp = 0.45
@@ -89,3 +92,31 @@ func on_model_fx(m: BugModel, kind: String) -> void:
 	var front := global_position + get_facing() * (body_radius + 0.5) + Vector3.UP * 0.4
 	Fx.burst(m.fx_root(), front, Color(1, 0.8, 0.45), 10, 4.0, 0.35, true, -2.0, 0.45)
 	Fx.shake(m, 0.25)
+
+
+# --- Основной удар: «щипок» ----------------------------------------------------------
+# Короткий щипок жвалами: толкает слабо, зато оглушает и отнимает больше здоровья.
+
+@export_group("Щипок")
+@export var pinch_impulse: float = 3.0
+@export var pinch_stun: float = 0.35
+@export var pinch_extra_damage: float = 6.0
+
+
+func _init() -> void:
+	attack_range = 0.75
+	attack_arc_deg = 70.0
+	attack_cooldown = 0.6
+	attack_swoosh = false
+
+
+func primary_attack() -> void:
+	_fx.rpc("move_pinch", Vector3.ZERO)
+	for other in hit_bugs_in_front(attack_range, attack_arc_deg, pinch_impulse):
+		other.stun(pinch_stun)
+		other.take_damage(pinch_extra_damage * power_mult())
+
+
+func _move_fx(m: BugModel, _kind: String) -> void:
+	_clamp = 0.3
+	Fx.burst(m.fx_root(), global_position + get_facing() * (body_radius + 0.6) + Vector3.UP * 0.4, Color(1, 0.85, 0.5), 6, 3.0, 0.25, true, 0.0, 0.3)

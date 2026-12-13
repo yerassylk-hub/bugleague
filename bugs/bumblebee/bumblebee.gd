@@ -79,6 +79,9 @@ func animate_model(m: BugModel, delta: float) -> void:
 
 
 func on_model_fx(m: BugModel, kind: String) -> void:
+	if kind.begins_with("move"):
+		_move_fx(m, kind)
+		return
 	match kind:
 		"ability":
 			_fx_pull = pull_time
@@ -93,3 +96,24 @@ func on_model_fx(m: BugModel, kind: String) -> void:
 			Fx.ring(m.fx_root(), global_position, Color(1, 0.85, 0.3, 0.9), pop_radius + 0.6, 0.35)
 			Fx.burst(m.fx_root(), global_position + Vector3.UP * 0.4, Color(1, 0.9, 0.4), 16, 5.0, 0.4, true, -2.0, 0.6)
 			Fx.shake(m, 0.3)
+
+
+# --- Основной удар: «жало» -----------------------------------------------------------
+# Длинный узкий выпад: достаёт дальше всех ближних ударов.
+
+func _init() -> void:
+	attack_range = 1.6
+	attack_arc_deg = 35.0
+	attack_impulse = 6.5
+	attack_cooldown = 0.5
+
+
+func primary_attack() -> void:
+	apply_central_impulse(get_facing() * 1.5)
+	if not hit_bugs_in_front(attack_range, attack_arc_deg, attack_impulse).is_empty():
+		_fx.rpc("move_sting", Vector3.ZERO)
+
+
+func _move_fx(m: BugModel, _kind: String) -> void:
+	m.squash(Vector3(0.8, 0.9, 1.4))
+	Fx.impact(m.fx_root(), global_position + get_facing() * 1.8 + Vector3.UP * 0.4, Color(1, 0.85, 0.3), 0.8)

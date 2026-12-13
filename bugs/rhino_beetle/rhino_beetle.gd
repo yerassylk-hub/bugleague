@@ -54,6 +54,9 @@ func build_model(m: BugModel) -> void:
 
 
 func on_model_fx(m: BugModel, kind: String) -> void:
+	if kind.begins_with("move"):
+		_move_fx(m, kind)
+		return
 	if kind != "ability":
 		return
 	_fx_charge = charge_duration + 0.1
@@ -71,3 +74,29 @@ func animate_model(m: BugModel, delta: float) -> void:
 	_fx_charge -= delta
 	if Engine.get_process_frames() % 3 == 0:
 		Fx.burst(m.fx_root(), global_position + Vector3.UP * 0.2 - get_facing() * 0.6, Color(1, 1, 1, 0.7), 2, 1.0, 0.4, false, 0.5, 0.35)
+
+
+# --- Основной удар: «укол рогом» ---------------------------------------------------
+# Узкий, но очень сильный тычок рогом с выпадом вперёд. Медленнее обычного удара.
+
+func _init() -> void:
+	attack_range = 1.1
+	attack_arc_deg = 60.0
+	attack_impulse = 9.0
+	attack_cooldown = 0.6
+
+
+func primary_attack() -> void:
+	var facing := get_facing()
+	apply_central_impulse(facing * 2.5)
+	var run_bonus := maxf(linear_velocity.dot(facing), 0.0) * mass * momentum_transfer
+	if not hit_bugs_in_front(attack_range, attack_arc_deg, attack_impulse + run_bonus).is_empty():
+		_fx.rpc("move_jab", Vector3.ZERO)
+
+
+func _move_fx(m: BugModel, _kind: String) -> void:
+	var horn: Node3D = m.parts["horn"]
+	var tw := m.create_tween()
+	tw.tween_property(horn, "scale", Vector3.ONE * 1.35, 0.05)
+	tw.tween_property(horn, "scale", Vector3.ONE, 0.3).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+	Fx.impact(m.fx_root(), global_position + get_facing() * 1.3 + Vector3.UP * 0.5, Color(1, 0.85, 0.4), 0.9)

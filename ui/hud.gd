@@ -2,13 +2,19 @@ class_name Hud
 extends CanvasLayer
 ## HUD: карточки игроков со счётом сверху, таймер-«таблетка», плашка режима слева,
 ## большие надписи-наклейки по центру (название карты, 3-2-1, FIGHT!, победа), подсказка снизу.
-## В режиме KING под карточками — полоски, сколько игрок простоял в круге. Esc — выход в меню.
+## Счёт — три жучка у каждого игрока: с каждой победой в раунде один закрашивается (матч до 3).
+## Игроки 1 и 3 — слева от таймера, 2 и 4 — справа, как в файтинге.
+## В режиме PVP в карточке — большая полоска здоровья. Esc — выход в меню.
 
 ## С какого остатка секунд таймер краснеет.
 @export var warning_seconds: int = 10
 
 var _cards: HBoxContainer
-var _bars: Dictionary = {}  ## player_id -> ProgressBar
+var _left: HBoxContainer
+var _right: HBoxContainer
+var _bars: Dictionary = {}  ## player_id -> ProgressBar (здоровье в PVP)
+var _hp_labels: Dictionary = {}  ## player_id -> Label
+var _shown_scores: Dictionary = {}
 var _timer_panel: PanelContainer
 var _timer: Label
 var _banner: Label
@@ -16,7 +22,6 @@ var _banner_tween: Tween
 var _mode_panel: PanelContainer
 var _mode_title: Label
 var _mode_hint: Label
-var _progress: Dictionary = {}
 
 
 func _ready() -> void:
@@ -34,9 +39,15 @@ func _ready() -> void:
 
 	_cards = HBoxContainer.new()
 	_cards.alignment = BoxContainer.ALIGNMENT_CENTER
-	_cards.add_theme_constant_override("separation", 18)
+	_cards.add_theme_constant_override("separation", 24)
 	_cards.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top.add_child(_cards)
+	_left = HBoxContainer.new()
+	_left.alignment = BoxContainer.ALIGNMENT_END
+	_left.add_theme_constant_override("separation", 14)
+	_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_left.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cards.add_child(_left)
 
 	_timer_panel = PanelContainer.new()
 	var tp := UiStyle.panel(100)
@@ -46,8 +57,14 @@ func _ready() -> void:
 	tp.content_margin_bottom = 4
 	_timer_panel.add_theme_stylebox_override("panel", tp)
 	_timer_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_timer_panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	_timer_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top.add_child(_timer_panel)
+	_cards.add_child(_timer_panel)
+	_right = HBoxContainer.new()
+	_right.add_theme_constant_override("separation", 14)
+	_right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_right.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cards.add_child(_right)
 	_timer = UiStyle.label("0:00", 40, UiStyle.CREAM)
 	_timer.label_settings.font = UiStyle.title_font()
 	_timer.custom_minimum_size.x = 110
@@ -116,13 +133,18 @@ func set_mode(title: String, hint: String) -> void:
 	_rebuild()
 
 
-## KING: доля прогресса каждого игрока (0..1).
-func set_progress(progress: Dictionary) -> void:
-	_progress = progress
-	for pid: int in progress:
-		var bar := _bars.get(pid) as ProgressBar
-		if bar != null:
-			bar.value = float(progress[pid])
+## Каждый кадр: полоски здоровья в карточках (PVP).
+func _process(_delta: float) -> void:
+	if _bars.is_empty():
+		return
+	for node: Node in get_tree().get_nodes_in_group("bugs"):
+		var b := node as BaseBug
+		if b == null or not _bars.has(b.player_id):
+			continue
+		var bar: ProgressBar = _bars[b.player_id]
+		var target := 0.0 if b.is_out else b.hp / maxf(b.max_hp, 1.0)
+		bar.value = lerpf(bar.value, target, 0.25)
+		(_hp_labels[b.player_id] as Label).text = "%d" % ceili(0.0 if b.is_out else b.hp)
 
 
 func show_banner(text: String, color: Color, long: bool = false) -> void:
@@ -159,26 +181,29 @@ func set_timer(seconds: int) -> void:
 
 
 func _rebuild() -> void:
-	for c in _cards.get_children():
-		c.queue_free()
+	for side in [_left, _right]:
+		for c in side.get_children():
+			c.queue_free()
 	_bars.clear()
+	_hp_labels.clear()
 	var ids: Array = GameManager.players.keys()
 	ids.sort()
 	var me := GameManager.my_player_id() if GameManager.online else 0
-	var king := GameManager.mode == "king"
+	var pvp := GameManager.uses_hp()
 	for pid: int in ids:
 		var info: Dictionary = GameManager.players[pid]
 		var color := GameManager.player_color(pid)
 		var panel := PanelContainer.new()
 		var card := UiStyle.panel(20)
 		card.content_margin_left = 12
-		card.content_margin_right = 18
+		card.content_margin_right = 16
 		card.content_margin_top = 10
 		card.content_margin_bottom = 10
 		card.border_width_bottom = 5
 		card.border_color = color.darkened(0.15)
 		panel.add_theme_stylebox_override("panel", card)
 		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		var v := VBoxContainer.new()
 		v.add_theme_constant_override("separation", 6)
 		panel.add_child(v)
@@ -212,29 +237,57 @@ func _rebuild() -> void:
 		names.add_child(who)
 		var bug := UiStyle.label(BugCatalog.display_name(info["bug"]), 22, UiStyle.CREAM)
 		bug.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		bug.custom_minimum_size.x = 130
 		names.add_child(bug)
 
-		var score := UiStyle.pill(Color(UiStyle.ACCENT, 0.95), "★ %d/%d" % [int(GameManager.scores.get(pid, 0)), GameManager.wins_to_win], 22)
-		score.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		h.add_child(score)
+		# Счёт: три жучка, победы закрашены.
+		var wins := int(GameManager.scores.get(pid, 0))
+		var prev := int(_shown_scores.get(pid, wins))
+		var icons := HBoxContainer.new()
+		icons.add_theme_constant_override("separation", 2)
+		icons.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		h.add_child(icons)
+		for i in GameManager.wins_to_win:
+			var won := i < wins
+			var icon := MenuIcon.new("bug", UiStyle.ACCENT if won else Color(1, 1, 1, 0.16))
+			icon.custom_minimum_size = Vector2(34, 34)
+			icons.add_child(icon)
+			if won and i >= prev:
+				# Только что выигранный раунд: жучок «впрыгивает».
+				icon.resized.connect(func() -> void: icon.pivot_offset = icon.size / 2.0)
+				icon.scale = Vector2(2.4, 2.4)
+				icon.create_tween().tween_property(icon, "scale", Vector2.ONE, 0.5).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT).set_delay(0.3)
+		_shown_scores[pid] = wins
 
-		if king:
+		if pvp:
+			var bar_box := Control.new()
+			bar_box.custom_minimum_size = Vector2(0, 22)
+			bar_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			v.add_child(bar_box)
 			var bar := ProgressBar.new()
+			bar.set_anchors_preset(Control.PRESET_FULL_RECT)
 			bar.min_value = 0.0
 			bar.max_value = 1.0
 			bar.step = 0.0
+			bar.value = 1.0
 			bar.show_percentage = false
-			bar.custom_minimum_size = Vector2(0, 10)
 			var bg := StyleBoxFlat.new()
-			bg.bg_color = Color(1, 1, 1, 0.12)
-			bg.set_corner_radius_all(6)
+			bg.bg_color = Color(0, 0, 0, 0.45)
+			bg.set_corner_radius_all(8)
+			bg.border_width_bottom = 2
+			bg.border_color = Color(0, 0, 0, 0.5)
 			var fill := StyleBoxFlat.new()
 			fill.bg_color = color
-			fill.set_corner_radius_all(6)
+			fill.set_corner_radius_all(8)
+			fill.border_width_top = 4
+			fill.border_color = color.lightened(0.35)
 			bar.add_theme_stylebox_override("background", bg)
 			bar.add_theme_stylebox_override("fill", fill)
-			bar.value = float(_progress.get(pid, 0.0))
 			bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			v.add_child(bar)
+			bar_box.add_child(bar)
+			var hp_l := UiStyle.label("", 16, UiStyle.CREAM, 5)
+			hp_l.set_anchors_preset(Control.PRESET_FULL_RECT)
+			bar_box.add_child(hp_l)
 			_bars[pid] = bar
-		_cards.add_child(panel)
+			_hp_labels[pid] = hp_l
+		(_left if pid % 2 == 1 else _right).add_child(panel)

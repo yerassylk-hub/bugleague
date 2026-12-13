@@ -3,7 +3,7 @@ extends Node3D
 ## Общая логика всех арен: раунды, режимы игры, камера, проверка «стоит ли жук на полу».
 ##
 ## Конкретная арена: `extends ArenaBase`, строит мир в `build_world()`, кладёт пол в `floor_node`
-## (его сжимает режим SHRINK), задаёт `floor_radius` и при желании переопределяет:
+## задаёт `floor_radius` и при желании переопределяет:
 ## - `is_on_floor(pos)` — для арен не круглой формы (ромашка с дырками между лепестками);
 ## - `arena_physics(bug, delta)` — особая физика пола (лёд, смола, вращение тарелки). Только на сервере.
 ## Раундами управляет только хост (или единственный компьютер), остальным шлёт события по сети.
@@ -19,21 +19,12 @@ extends Node3D
 @export var restart_delay: float = 3.5
 @export var camera_offset: Vector3 = Vector3(0, 14.0, 9.5)
 
-@export_group("Режим SHRINK")
-## До какой доли сжимается пол к концу раунда.
-@export var shrink_min: float = 0.38
-## Через сколько секунд после «FIGHT!» пол начинает сжиматься.
-@export var shrink_delay: float = 8.0
-## За сколько секунд пол сжимается до минимума.
-@export var shrink_time: float = 45.0
-
-@export_group("Режим KING")
-@export var hill_radius: float = 1.9
-## Сколько секунд надо простоять в круге одному, чтобы выиграть раунд.
-@export var hill_goal: float = 12.0
-## Круг переезжает на новое место каждые N секунд.
-@export var hill_move_every: float = 15.0
-@export var respawn_delay: float = 2.2
+@export_group("Бонусы на арене")
+## Раз в сколько секунд (примерно) на арене появляется бонус.
+@export var pickup_every: float = 8.0
+@export var max_pickups: int = 2
+## Радиус, с которого жук подбирает бонус.
+@export var pickup_radius: float = 1.0
 
 @onready var bugs_root: Node3D = $Bugs
 @onready var spawner: MultiplayerSpawner = $BugSpawner
@@ -42,9 +33,9 @@ extends Node3D
 @onready var sun: DirectionalLight3D = $Sun
 @onready var hud: Hud = $HUD
 
-## Пол арены: в режиме SHRINK масштабируется по XZ.
+## Пол арены.
 var floor_node: Node3D
-## Текущая доля размера пола (1 — полный).
+## Доля размера пола (1 — полный). Оставлено для арен, которые на неё умножают.
 var shrink: float = 1.0
 
 var _alive: Array[int] = []
@@ -56,12 +47,12 @@ var _last_second: int = -1
 var _cam_target: Vector3 = Vector3.ZERO
 var _shake: float = 0.0
 var _t: float = 0.0
-var _hill: Node3D
-var _hill_pos: Vector3 = Vector3.ZERO
-var _hill_timer: float = 0.0
-var _hill_points: Dictionary = {}
-var _hill_sync: float = 0.0
-var _shrink_ring: MeshInstance3D
+var _pickup_timer: float = 6.0
+var _pickup_seq: int = 0
+## id -> Node3D (визуал на всех компьютерах)
+var _pickups: Dictionary = {}
+## id -> {kind, pos} (на сервере)
+var _pickup_data: Dictionary = {}
 var _round_done: bool = false
 
 
@@ -118,8 +109,7 @@ func _process(delta: float) -> void:
 		if sec != _last_second:
 			_last_second = sec
 			_show_timer.rpc(sec)
-		if GameManager.mode == "king":
-			_update_hill(delta)
+		_update_pickups(delta)
 		if _fighting and _time_left <= 0.0:
 			_on_time_up()
 
@@ -150,18 +140,14 @@ func _start_round() -> void:
 	var ids: Array = GameManager.players.keys()
 	ids.sort()
 	_alive.clear()
-	_hill_points.clear()
 	for i in ids.size():
 		var pid: int = ids[i]
 		_spawn_player(pid, (points[i % points.size()] as Node3D).global_position)
 		_alive.append(pid)
-		_hill_points[pid] = 0.0
 	_set_controls(false)
 	_time_left = round_duration
 	_last_second = ceili(_time_left)
 	_show_timer.rpc(_last_second)
-	if GameManager.mode == "king":
-		_move_hill()
 	_announce.rpc(map_title, UiStyle.CREAM, false)
 	await get_tree().create_timer(1.3).timeout
 	for n in range(countdown_from, 0, -1):
@@ -208,7 +194,6 @@ func _on_body_exited(body: Node3D) -> void:
 
 
 func _on_peer_left(pid: int) -> void:
-	_hill_points.erase(pid)
 	var b := bugs_root.get_node_or_null("Bug%d" % pid) as BaseBug
 	if b != null:
 		b.knock_out()
@@ -217,10 +202,6 @@ func _on_peer_left(pid: int) -> void:
 func _on_knocked_out(pid: int) -> void:
 	if not multiplayer.is_server():
 		return
-	if GameManager.mode == "king":
-		if _fighting:
-			_respawn_later(pid)
-		return
 	_alive.erase(pid)
 	if not _fighting:
 		return
@@ -228,42 +209,24 @@ func _on_knocked_out(pid: int) -> void:
 		_end_round(_alive[0] if _alive.size() == 1 else 0, false)
 
 
-## KING: выбывший жук через пару секунд появляется снова в самой дальней от круга точке.
-func _respawn_later(pid: int) -> void:
-	await get_tree().create_timer(respawn_delay).timeout
-	if not is_inside_tree() or not _fighting or not GameManager.players.has(pid):
-		return
-	while bugs_root.has_node("Bug%d" % pid):
-		await get_tree().process_frame
-		if not is_inside_tree() or not _fighting:
-			return
-	var best: Node3D = null
-	var best_d := -1.0
-	for p: Node in get_tree().get_nodes_in_group("spawn_points"):
-		var m := p as Node3D
-		var d := m.global_position.distance_to(_hill_pos)
-		if d > best_d:
-			best_d = d
-			best = m
-	_spawn_player(pid, best.global_position)
-
-
+## Время вышло: в CLASSIC — ничья, в PVP побеждает тот, у кого больше всего здоровья (в долях).
 func _on_time_up() -> void:
-	if GameManager.mode != "king":
+	if not GameManager.uses_hp():
 		_end_round(0, true)
 		return
 	var winner := 0
-	var best := 0.0
-	var tie := false
-	for pid: int in _hill_points:
-		var p: float = _hill_points[pid]
-		if p > best + 0.01:
-			best = p
-			winner = pid
-			tie = false
-		elif absf(p - best) <= 0.01 and p > 0.0:
-			tie = true
-	_end_round(0 if tie else winner, true)
+	var best := -1.0
+	for c in bugs_root.get_children():
+		var b := c as BaseBug
+		if b == null or b.is_out:
+			continue
+		var r := b.hp / maxf(b.max_hp, 1.0)
+		if r > best + 0.001:
+			best = r
+			winner = b.player_id
+		elif absf(r - best) <= 0.001:
+			winner = 0
+	_end_round(winner, true)
 
 
 func _end_round(winner: int, timed_out: bool) -> void:
@@ -311,144 +274,117 @@ func _round_over(winner: int, timed_out: bool) -> void:
 		b.model.play("victory")
 
 
-# --- Режимы ----------------------------------------------------------------------
+# --- Бонусы на арене ---------------------------------------------------------------
+# Сервер раз в несколько секунд кладёт бонус в случайную точку пола. Кто первым добежал — тот и взял.
+# HEAL (+35 HP, только в PVP), SPEED (быстрее 6 с), POWER (удары в 1.5 раза сильнее 6 с), SUPER (суперсила сразу готова).
+
+const PICKUP_LOOK: Dictionary = {
+	"heal": ["+", Color(0.4, 0.95, 0.45)],
+	"speed": ["»", Color(0.35, 0.85, 1.0)],
+	"power": ["!", Color(1.0, 0.42, 0.32)],
+	"super": ["★", Color(1.0, 0.82, 0.25)],
+}
+
 
 func _build_mode_props() -> void:
-	if GameManager.mode == "king":
-		_hill = Node3D.new()
-		_hill.name = "Hill"
-		add_child(_hill)
-		var disc := CylinderMesh.new()
-		disc.top_radius = hill_radius
-		disc.bottom_radius = hill_radius
-		disc.height = 0.02
-		disc.radial_segments = 48
-		var dm := StandardMaterial3D.new()
-		dm.albedo_color = Color(UiStyle.ACCENT, 0.28)
-		dm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		dm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		var dmi := MeshInstance3D.new()
-		dmi.mesh = disc
-		dmi.material_override = dm
-		dmi.position.y = 0.04
-		dmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_hill.add_child(dmi)
-		var ring := TorusMesh.new()
-		ring.inner_radius = hill_radius - 0.12
-		ring.outer_radius = hill_radius
-		ring.rings = 48
-		var rm := StandardMaterial3D.new()
-		rm.albedo_color = UiStyle.ACCENT
-		rm.emission_enabled = true
-		rm.emission = UiStyle.ACCENT
-		rm.emission_energy_multiplier = 0.6
-		var rmi := MeshInstance3D.new()
-		rmi.name = "Ring"
-		rmi.mesh = ring
-		rmi.material_override = rm
-		rmi.scale = Vector3(1, 0.3, 1)
-		rmi.position.y = 0.06
-		_hill.add_child(rmi)
-		var crown := Label3D.new()
-		crown.text = "♛"
-		crown.font_size = 160
-		crown.pixel_size = 0.006
-		crown.modulate = UiStyle.ACCENT
-		crown.outline_size = 18
-		crown.outline_modulate = UiStyle.OUTLINE
-		crown.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		crown.position.y = 1.9
-		crown.name = "Crown"
-		_hill.add_child(crown)
-	elif GameManager.mode == "shrink":
-		var ring := TorusMesh.new()
-		ring.inner_radius = 0.94
-		ring.outer_radius = 1.0
-		ring.rings = 96
-		var rm := StandardMaterial3D.new()
-		rm.albedo_color = Color(1.0, 0.42, 0.32, 0.85)
-		rm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_shrink_ring = MeshInstance3D.new()
-		_shrink_ring.mesh = ring
-		_shrink_ring.material_override = rm
-		_shrink_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_shrink_ring.position.y = 0.05
-		add_child(_shrink_ring)
+	pass
 
 
-func _update_mode_visuals(delta: float) -> void:
-	match GameManager.mode:
-		"shrink":
-			var elapsed := round_duration - _time_left - shrink_delay
-			var target := lerpf(1.0, shrink_min, clampf(elapsed / shrink_time, 0.0, 1.0))
-			# На сервере — точно, на клиентах — плавно догоняем.
-			shrink = target if multiplayer.is_server() else lerpf(shrink, target, 1.0 - exp(-3.0 * delta))
-			if floor_node != null:
-				floor_node.scale = Vector3(shrink, 1.0, shrink)
-			if _shrink_ring != null:
-				var s := floor_radius * shrink
-				_shrink_ring.scale = Vector3(s, 0.3 / maxf(s, 0.01), s)
-				_shrink_ring.visible = elapsed > -3.0 and shrink > shrink_min + 0.001
-				var pulse := 0.55 + 0.45 * absf(sin(_t * 4.0))
-				(_shrink_ring.material_override as StandardMaterial3D).albedo_color.a = pulse
-		"king":
-			if _hill != null:
-				_hill.position = _hill.position.lerp(_hill_pos, 1.0 - exp(-4.0 * delta))
-				_hill.get_node("Ring").rotation.y += delta * 0.8
-				var crown := _hill.get_node("Crown") as Label3D
-				crown.position.y = 1.9 + sin(_t * 2.5) * 0.15
+func _update_pickups(delta: float) -> void:
+	_pickup_timer -= delta
+	if _pickup_timer <= 0.0:
+		_pickup_timer = pickup_every * randf_range(0.7, 1.3)
+		if _pickup_data.size() < max_pickups:
+			var kinds: Array[String] = ["speed", "power", "super"]
+			if GameManager.uses_hp():
+				kinds.append_array(["heal", "heal"])
+			for attempt in 12:
+				var a := randf() * TAU
+				var p := Vector3(cos(a), 0, sin(a)) * randf_range(0.0, floor_radius * 0.7)
+				if is_on_floor(p):
+					_pickup_seq += 1
+					_pickup_data[_pickup_seq] = {"kind": kinds.pick_random(), "pos": p}
+					_spawn_pickup.rpc(_pickup_seq, _pickup_data[_pickup_seq]["kind"], p)
+					break
+	for id: int in _pickup_data.keys():
+		var pos: Vector3 = _pickup_data[id]["pos"]
+		for c in bugs_root.get_children():
+			var b := c as BaseBug
+			if b == null or b.is_out or b.is_flipped:
+				continue
+			if Vector2(b.global_position.x - pos.x, b.global_position.z - pos.z).length() < pickup_radius + b.body_radius * 0.5:
+				b.apply_powerup(_pickup_data[id]["kind"])
+				_pickup_data.erase(id)
+				_take_pickup.rpc(id)
+				break
 
 
-## KING, на сервере: кто один стоит в круге — копит очки.
-func _update_hill(delta: float) -> void:
-	_hill_timer -= delta
-	if _hill_timer <= 0.0:
-		_move_hill()
-	var inside: Array[int] = []
-	for c in bugs_root.get_children():
-		var b := c as BaseBug
-		if b == null or b.is_out or b.is_flipped:
-			continue
-		var d := b.global_position - _hill_pos
-		if Vector2(d.x, d.z).length() <= hill_radius + b.body_radius * 0.3:
-			inside.append(b.player_id)
-	if inside.size() == 1:
-		var pid := inside[0]
-		_hill_points[pid] = float(_hill_points.get(pid, 0.0)) + delta
-		if _hill_points[pid] >= hill_goal:
-			_sync_hill.rpc(_hill_points, _hill_pos)
-			_end_round(pid, false)
-			return
-	_hill_sync -= delta
-	if _hill_sync <= 0.0:
-		_hill_sync = 0.2
-		_sync_hill.rpc(_hill_points, _hill_pos)
+@rpc("authority", "call_local", "reliable")
+func _spawn_pickup(id: int, kind: String, pos: Vector3) -> void:
+	var look: Array = PICKUP_LOOK[kind]
+	var color: Color = look[1]
+	var n := Node3D.new()
+	n.position = pos
+	add_child(n)
+	var orb := Node3D.new()
+	orb.name = "Orb"
+	n.add_child(orb)
+	var ball := MeshInstance3D.new()
+	ball.mesh = BugModel.ball(0.42)
+	ball.material_override = BugModel.toon_material(color, 0.6, 0.9, Decor.outline())
+	orb.add_child(ball)
+	var shine := MeshInstance3D.new()
+	shine.mesh = BugModel.ball(0.1)
+	shine.material_override = BugModel.toon_material(Color.WHITE, 0.0, 2.0)
+	shine.position = Vector3(-0.15, 0.18, 0.25)
+	orb.add_child(shine)
+	var icon := Label3D.new()
+	icon.text = look[0]
+	icon.font = UiStyle.title_font()
+	icon.font_size = 96
+	icon.outline_size = 20
+	icon.outline_modulate = UiStyle.OUTLINE
+	icon.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	icon.no_depth_test = true
+	icon.pixel_size = 0.006
+	icon.position.y = 0.05
+	orb.add_child(icon)
+	var ring := MeshInstance3D.new()
+	var t := TorusMesh.new()
+	t.inner_radius = 0.55
+	t.outer_radius = 0.68
+	t.rings = 32
+	ring.mesh = t
+	ring.scale = Vector3(1, 0.1, 1)
+	ring.position.y = 0.05
+	var rm := StandardMaterial3D.new()
+	rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rm.albedo_color = Color(color, 0.7)
+	ring.material_override = rm
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	n.add_child(ring)
+	_pickups[id] = n
+	n.scale = Vector3.ONE * 0.01
+	n.create_tween().tween_property(n, "scale", Vector3.ONE, 0.45).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+	Fx.ring(self, pos, Color(color, 0.8), 1.4, 0.4)
 
 
-func _move_hill() -> void:
-	_hill_timer = hill_move_every
-	var best := Vector3.ZERO
-	for i in 20:
-		var a := randf() * TAU
-		var r := randf_range(0.0, floor_radius * 0.55)
-		var p := Vector3(cos(a) * r, 0, sin(a) * r)
-		if is_on_floor(p) and p.distance_to(_hill_pos) > 2.5:
-			best = p
-			break
-	_hill_pos = best
-	_sync_hill.rpc(_hill_points, _hill_pos)
+@rpc("authority", "call_local", "reliable")
+func _take_pickup(id: int) -> void:
+	var n := _pickups.get(id) as Node3D
+	_pickups.erase(id)
+	if n != null:
+		Fx.burst(self, n.global_position + Vector3.UP * 0.6, Color(1, 1, 0.9), 12, 5.0, 0.3, true, 0.0, 0.45)
+		n.queue_free()
 
 
-@rpc("authority", "call_local", "unreliable_ordered")
-func _sync_hill(points: Dictionary, pos: Vector3) -> void:
-	_hill_pos = pos
-	if _hill != null and _hill.position == Vector3.ZERO and pos != Vector3.ZERO and _t < 1.0:
-		_hill.position = pos
-	var shown: Dictionary = {}
-	for pid: int in points:
-		shown[pid] = clampf(float(points[pid]) / hill_goal, 0.0, 1.0)
-	hud.set_progress(shown)
+func _update_mode_visuals(_delta: float) -> void:
+	for id: int in _pickups:
+		var n: Node3D = _pickups[id]
+		var orb := n.get_node("Orb") as Node3D
+		orb.position.y = 0.75 + sin(_t * 3.0 + id) * 0.15
+		orb.rotation.y = _t * 1.5
 
 
 # --- Камера ---------------------------------------------------------------------

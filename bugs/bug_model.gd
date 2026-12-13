@@ -8,6 +8,13 @@ extends Node3D
 const TOON: Shader = preload("res://art/shaders/toon.gdshader")
 const OUTLINE: Shader = preload("res://art/shaders/outline.gdshader")
 const OUTLINE_COLOR := Color(0.1, 0.07, 0.16)
+const HP_BAR: Shader = preload("res://art/shaders/hp_bar.gdshader")
+const POWERUP_TEXT: Dictionary = {
+	"powerup_heal": ["+35 HP", Color(0.45, 1.0, 0.5)],
+	"powerup_speed": ["SPEED!", Color(0.4, 0.9, 1.0)],
+	"powerup_power": ["POWER!", Color(1.0, 0.45, 0.35)],
+	"powerup_super": ["SUPER READY!", Color(1.0, 0.85, 0.3)],
+}
 
 var bug: BaseBug
 ## Высота центра тела над землёй (задаёт жук до add_legs).
@@ -44,6 +51,11 @@ var _hop_tween: Tween
 var _dizzy: Node3D
 var _dust: CPUParticles3D
 var _trail: CPUParticles3D
+var _hp_bar: MeshInstance3D
+var _hp_mat: ShaderMaterial
+var _hp_ghost: float = 1.0
+var _hp_hold: float = 0.0
+var _hp_shown: float = 1.0
 
 
 func _init() -> void:
@@ -353,8 +365,65 @@ func _add_player_marker(r: float) -> void:
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	tag.no_depth_test = true
 	tag.pixel_size = 0.006
-	tag.position.y = center_y * 2.0 + 0.95
+	tag.position.y = center_y * 2.0 + (1.25 if GameManager.uses_hp() else 0.95)
 	add_child(tag)
+	if GameManager.uses_hp():
+		# Полоска здоровья над головой (art/shaders/hp_bar.gdshader).
+		_hp_bar = MeshInstance3D.new()
+		var q := QuadMesh.new()
+		q.size = Vector2(1.5, 0.25)
+		_hp_bar.mesh = q
+		_hp_mat = ShaderMaterial.new()
+		_hp_mat.shader = HP_BAR
+		_hp_mat.set_shader_parameter("fill_color", color)
+		_hp_mat.set_shader_parameter("segments", bug.max_hp / 25.0)
+		_hp_bar.material_override = _hp_mat
+		_hp_bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_hp_bar.position.y = center_y * 2.0 + 0.8
+		_hp_bar.sorting_offset = 10.0
+		add_child(_hp_bar)
+
+
+func _update_hp_bar(delta: float) -> void:
+	if _hp_bar == null or bug == null:
+		return
+	var r := clampf(bug.hp / maxf(bug.max_hp, 1.0), 0.0, 1.0)
+	_hp_shown = lerpf(_hp_shown, r, 1.0 - exp(-18.0 * delta))
+	_hp_hold = maxf(_hp_hold - delta, 0.0)
+	if _hp_hold <= 0.0:
+		_hp_ghost = move_toward(_hp_ghost, r, delta * 0.8)
+	_hp_ghost = maxf(_hp_ghost, r)
+	_hp_mat.set_shader_parameter("ratio", _hp_shown)
+	_hp_mat.set_shader_parameter("ghost", _hp_ghost)
+	_hp_bar.visible = not _ko
+
+
+## Всплывающая надпись над жуком (урон, бонус).
+func _float_text(text: String, color: Color, size: int, outline: Color) -> void:
+	var root := fx_root()
+	if root == null:
+		return
+	var l := Label3D.new()
+	l.text = text
+	l.font = UiStyle.title_font()
+	l.font_size = size
+	l.outline_size = 14
+	l.modulate = color
+	l.outline_modulate = outline
+	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	l.no_depth_test = true
+	l.pixel_size = 0.006
+	l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(l)
+	var start := global_position + Vector3(randf_range(-0.3, 0.3), center_y * 2.0 + 1.0, 0)
+	l.global_position = start
+	l.scale = Vector3.ONE * 0.4
+	var tw := l.create_tween()
+	tw.tween_property(l, "scale", Vector3.ONE, 0.15).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(l, "global_position", start + Vector3.UP * 1.1, 0.8).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	tw.parallel().tween_property(l, "modulate:a", 0.0, 0.3).set_delay(0.5)
+	tw.parallel().tween_property(l, "outline_modulate:a", 0.0, 0.3).set_delay(0.5)
+	tw.tween_callback(l.queue_free)
 
 
 func fx_root() -> Node:
@@ -396,6 +465,15 @@ func play(kind: String, v: Vector3 = Vector3.ZERO) -> void:
 			_anim_victory()
 		"tossed":
 			hop_to(1.4, 0.18, 0.32)
+		"dmg":
+			_hp_hold = 0.45
+			_float_text("-%d" % roundi(v.x), Color(1, 1, 1), 44 + mini(roundi(v.x), 30), Color(0.85, 0.15, 0.2))
+		"powerup_heal", "powerup_speed", "powerup_power", "powerup_super":
+			var info: Array = POWERUP_TEXT[kind]
+			_float_text(info[0], info[1], 52, OUTLINE_COLOR)
+			_squash = Vector3(1.25, 0.8, 1.25)
+			Fx.ring(fx_root(), global_position, Color(info[1], 0.9), 1.6, 0.4)
+			Fx.burst(fx_root(), global_position + Vector3.UP * 0.6, info[1], 14, 4.0, 0.4, true, -2.0, 0.6)
 		"stun":
 			_dizzy_time = v.x
 			_squash = Vector3(1.25, 0.75, 1.25)
@@ -410,7 +488,7 @@ func _anim_attack() -> void:
 	_squash = Vector3(0.85, 1.1, 1.3)
 	var front := global_position + global_basis.z * 0.9 + Vector3.UP * 0.4
 	Fx.burst(fx_root(), front, Color(1, 1, 1, 0.9), 6, 3.0, 0.25, false, 0.0, 0.3)
-	if bug != null:
+	if bug != null and bug.attack_swoosh:
 		var reach := bug.body_radius + bug.attack_range * 0.8
 		Fx.swoosh(fx_root(), global_position, rotation.y, Color(1, 1, 1, 0.95), reach, bug.attack_arc_deg)
 
@@ -633,6 +711,9 @@ func _process(delta: float) -> void:
 		_dizzy.rotation.y += delta * 5.0
 
 	_dust.emitting = k > 0.55 and not flipped and bug != null and not bug.showcase
-	_trail.emitting = k > 1.15 and bug != null and not bug.showcase
+	_trail.emitting = (k > 1.15 or (bug != null and bug.speed_boost > 0.0 and k > 0.3)) and bug != null and not bug.showcase
+	if bug != null and bug.power_boost > 0.0 and Engine.get_process_frames() % 5 == 0:
+		Fx.burst(fx_root(), global_position + Vector3.UP * 0.3, Color(1.0, 0.45, 0.3, 0.8), 2, 1.5, 0.25, false, -2.0, 0.4)
+	_update_hp_bar(delta)
 	if bug != null:
 		bug.animate_model(self, delta)

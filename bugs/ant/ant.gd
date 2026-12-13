@@ -61,6 +61,9 @@ func build_model(m: BugModel) -> void:
 
 
 func on_model_fx(m: BugModel, kind: String) -> void:
+	if kind.begins_with("move"):
+		_move_fx(m, kind)
+		return
 	match kind:
 		"ability":
 			m.squash(Vector3(0.8, 1.3, 0.8))
@@ -71,3 +74,40 @@ func on_model_fx(m: BugModel, kind: String) -> void:
 			Fx.ring(m.fx_root(), global_position, Color(1, 0.8, 0.5, 0.9), land_radius + 0.5, 0.4)
 			Fx.burst(m.fx_root(), global_position + Vector3.UP * 0.1, Color(0.95, 0.9, 0.75, 0.8), 14, 4.0, 0.5, false, 2.0, 0.6)
 			Fx.shake(m, 0.35)
+
+
+# --- Основной удар: «серия укусов» ---------------------------------------------------
+# Очень быстрые слабые укусы; каждый третий подряд — мощный.
+
+@export_group("Серия укусов")
+@export var bite_impulse: float = 3.2
+@export var combo_impulse: float = 8.0
+## Сколько секунд между укусами, чтобы серия не сбросилась.
+@export var combo_window: float = 0.8
+
+var _combo: int = 0
+var _last_bite: int = 0
+
+
+func _init() -> void:
+	attack_range = 0.7
+	attack_arc_deg = 90.0
+	attack_cooldown = 0.28
+
+
+func primary_attack() -> void:
+	var now := Time.get_ticks_msec()
+	_combo = _combo + 1 if now - _last_bite < combo_window * 1000.0 else 1
+	_last_bite = now
+	if _combo >= 3:
+		_combo = 0
+		hit_bugs_in_front(attack_range + 0.2, attack_arc_deg, combo_impulse)
+		_fx.rpc("move_combo", Vector3.ZERO)
+	else:
+		hit_bugs_in_front(attack_range, attack_arc_deg, bite_impulse)
+
+
+func _move_fx(m: BugModel, _kind: String) -> void:
+	m.squash(Vector3(1.3, 0.75, 1.3))
+	Fx.impact(m.fx_root(), global_position + get_facing() * 1.0 + Vector3.UP * 0.4, Color(1, 0.6, 0.4), 1.1)
+	Fx.shake(m, 0.2)

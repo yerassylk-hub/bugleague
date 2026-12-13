@@ -57,6 +57,9 @@ func animate_model(m: BugModel, delta: float) -> void:
 
 
 func on_model_fx(m: BugModel, kind: String) -> void:
+	if kind.begins_with("move"):
+		_move_fx(m, kind)
+		return
 	if kind != "ability":
 		return
 	_glow_boost = 1.0
@@ -64,3 +67,27 @@ func on_model_fx(m: BugModel, kind: String) -> void:
 	Fx.flash_light(m.fx_root(), global_position, Color(1, 0.95, 0.5), 10.0, flash_radius * 2.5, 0.6)
 	Fx.ring(m.fx_root(), global_position, Color(1, 0.95, 0.4, 0.9), flash_radius + 0.6, 0.45)
 	Fx.burst(m.fx_root(), global_position + Vector3.UP * 0.6, Color(1, 0.95, 0.5), 20, 7.0, 0.45, true, -3.0, 0.7)
+
+
+# --- Основной удар: «искра» ----------------------------------------------------------
+# Стреляет светящимся шариком: издалека, слабее ближнего удара, слегка оглушает.
+
+@export_group("Искра")
+@export var spark_speed: float = 13.0
+@export var spark_range: float = 7.0
+@export var spark_impulse: float = 5.5
+@export var spark_stun: float = 0.25
+
+
+func _init() -> void:
+	attack_cooldown = 0.7
+	attack_swoosh = false
+	shot_color = Color(1.0, 0.95, 0.4)
+
+
+func primary_attack() -> void:
+	shoot(spark_speed, spark_range, spark_impulse, spark_stun)
+
+
+func _move_fx(_m: BugModel, _kind: String) -> void:
+	pass

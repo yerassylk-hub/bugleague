@@ -22,16 +22,14 @@ const MENU_SCENE: String = "res://ui/main_menu.tscn"
 const ARENAS: Array[String] = [
 	"res://arenas/leaf_pond/leaf_pond.tscn",
 	"res://arenas/stump/stump.tscn",
-	"res://arenas/daisy/daisy.tscn",
 	"res://arenas/picnic_plate/picnic_plate.tscn",
 	"res://arenas/frozen_puddle/frozen_puddle.tscn",
 ]
 ## Режимы игры: id -> название и подсказка (показываются в меню и в HUD).
-const MODE_IDS: Array[String] = ["classic", "shrink", "king"]
+const MODE_IDS: Array[String] = ["classic", "pvp"]
 const MODES: Dictionary = {
-	"classic": {"name": "CLASSIC", "hint": "Knock everyone off. Last bug standing wins."},
-	"shrink": {"name": "SHRINKING ARENA", "hint": "The floor shrinks every second. Don't get squeezed out!"},
-	"king": {"name": "KING OF THE HILL", "hint": "Stand alone in the glowing circle. Falling off only costs you time."},
+	"classic": {"name": "CLASSIC", "hint": "Knock everyone off the arena. Last bug standing wins. Grab power-ups!"},
+	"pvp": {"name": "PVP BRAWL", "hint": "Every bug has 2 unique moves. Drain their HP to zero or knock them off!"},
 }
 
 ## Матч идёт до стольких побед в раундах.
@@ -479,6 +477,11 @@ func set_mode(id: String) -> void:
 			_sync_mode.rpc(mode)
 
 
+## В режиме PVP у жуков есть здоровье и удары отнимают HP.
+func uses_hp() -> bool:
+	return mode == "pvp"
+
+
 func mode_title() -> String:
 	return MODES[mode]["name"]
 
@@ -509,7 +512,7 @@ func _go_to_arena(path: String) -> void:
 func _load_arena(path: String, mode_id: String) -> void:
 	in_game = true
 	current_arena = path
-	mode = mode_id
+	mode = mode_id if MODES.has(mode_id) else "classic"
 	_ready_peers.clear()
 	scores_changed.emit()
 	get_tree().change_scene_to_file(path)
@@ -559,7 +562,7 @@ func _sync_scores(s: Dictionary) -> void:
 # --- Запуск из командной строки (для тестов) --------------------------------------
 # Godot --path . -- --local[=N] | --host | --join=IP | --host-room[=КОД] | --join-room=КОД
 #   [--relay=ws://...] [--demo] [--autostart=N] [--shot=файл.png@сек]
-#   [--mode=classic|shrink|king] [--map=stump] [--bugs=ladybug,bumblebee,...] [--wins=N]
+#   [--mode=classic|pvp] [--map=stump] [--bugs=ladybug,bumblebee,...] [--wins=N]
 
 func _handle_cmdline() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -573,7 +576,8 @@ func _handle_cmdline() -> void:
 		elif a.begins_with("--relay="):
 			_relay_url = a.get_slice("=", 1)
 		elif a.begins_with("--mode="):
-			mode = a.get_slice("=", 1)
+			if MODES.has(a.get_slice("=", 1)):
+				mode = a.get_slice("=", 1)
 		elif a.begins_with("--map="):
 			forced_arena = a.get_slice("=", 1)
 		elif a.begins_with("--wins="):
