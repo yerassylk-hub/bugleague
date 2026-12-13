@@ -9,7 +9,7 @@ extends BaseBug
 ## Сила притяжения (на ближнем краю, к дальнему слабеет).
 @export var pull_force: float = 55.0
 @export var pop_radius: float = 1.6
-@export var pop_impulse: float = 9.0
+@export var pop_impulse: float = 8.0
 
 var _pull_timer: float = 0.0
 var _fx_pull: float = 0.0

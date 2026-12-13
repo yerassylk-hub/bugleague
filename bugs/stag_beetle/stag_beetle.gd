@@ -100,7 +100,7 @@ func on_model_fx(m: BugModel, kind: String) -> void:
 @export_group("Щипок")
 @export var pinch_impulse: float = 3.5
 @export var pinch_stun: float = 0.12
-@export var pinch_extra_damage: float = 1.5
+@export var pinch_extra_damage: float = 3.0
 
 
 func _init() -> void:

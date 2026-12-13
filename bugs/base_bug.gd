@@ -59,7 +59,9 @@ const PLAYER_COLORS: Array[Color] = [
 ## 0 — считается от массы: 80 + 40 × масса (тяжёлые живучее).
 @export var max_hp: float = 0.0
 ## Сколько HP отнимает единица импульса толчка.
-@export var damage_per_impulse: float = 0.4
+@export var damage_per_impulse: float = 0.75
+## Во сколько раз сильнее отлетают от ударов в PVP (там бой быстрее, чем в CLASSIC).
+@export var pvp_knockback: float = 1.3
 ## Удар по перевёрнутому жуку больнее.
 @export var flipped_damage_mult: float = 1.4
 
@@ -201,13 +203,16 @@ func push(direction: Vector3, force: float) -> void:
 	if is_out or direction.length_squared() < 0.0001:
 		return
 	var was_flipped := is_flipped
+	var dmg_force := force
+	if GameManager.uses_hp():
+		force *= pvp_knockback
 	apply_central_impulse(direction.normalized() * force)
 	_fx.rpc("hit", direction)
 	if not is_flipped and force / mass >= flip_speed_threshold:
 		flip_over()
 	hits_taken += force
 	if GameManager.uses_hp():
-		take_damage(force * damage_per_impulse * (flipped_damage_mult if was_flipped else 1.0))
+		take_damage(dmg_force * damage_per_impulse * (flipped_damage_mult if was_flipped else 1.0))
 
 
 ## Отнять здоровье (режим PVP, только на сервере). На нуле — жук вылетает со звёздочками.
