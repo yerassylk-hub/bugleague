@@ -198,7 +198,7 @@ func _init() -> void:
 
 func primary_attack() -> void:
 	hit_bugs_in_front(attack_range, attack_arc_deg, slash_first)
-	get_tree().create_timer(slash_delay).timeout.connect(func() -> void:
+	get_tree().create_timer(slash_delay, false).timeout.connect(func() -> void:
 		if is_inside_tree() and not is_out and not is_flipped:
 			_fx.rpc("move_slash2", Vector3.ZERO)
 			hit_bugs_in_front(attack_range, attack_arc_deg, slash_second))

@@ -48,8 +48,12 @@ extends Node3D
 ## Показывать замедленный повтор последнего удара в конце раунда.
 @export var replay_enabled: bool = true
 ## Сколько последних секунд боя показывать.
-@export var replay_length: float = 1.8
-## Скорость повтора (0.4 — в 2,5 раза медленнее).
+@export var replay_length: float = 2.4
+## Сколько длится сам повтор на экране (с замедлением у удара).
+@export var replay_wall: float = 4.4
+## Насколько сильнее замедляется момент решающего удара.
+@export var replay_slowmo: float = 5.0
+## Скорость повтора в среднем (для старых расчётов, см. replay_wall).
 @export var replay_speed: float = 0.4
 ## Пауза между «PLAYER N WINS» и началом повтора.
 @export var replay_delay: float = 1.1
@@ -96,6 +100,16 @@ var _replay_ko: Dictionary = {}
 var _replay_ko_pid: int = 0
 var _replay_focus: Vector3 = Vector3.ZERO
 var _replay_zoom: float = 0.65
+var _replay_u: float = 0.0  ## доля показанного повтора (0..1, по времени на экране)
+var _replay_f: float = 0.0  ## текущий кадр записи
+var _replay_impact: int = 0  ## кадр решающего удара
+var _replay_warp: PackedFloat32Array = PackedFloat32Array()
+var _replay_punch: float = 0.0
+var _replay_flash: ColorRect
+## Пауза (кнопка «II» и Esc) и карточка управления перед матчем.
+var pause_menu: PauseMenu
+## Сколько секунд показывать управление перед первым раундом матча.
+@export var controls_intro: float = 5.0
 var _replay_ui: CanvasLayer
 
 
@@ -113,8 +127,11 @@ func _ready() -> void:
 	hazards.hazard_impact.connect(func(_p: Vector3, s: float) -> void: Sound.play("land", clampf(s * 0.2, 0.0, 4.0), 0.55, 0.05))
 	_build_mode_props()
 	hud.set_mode(GameManager.mode_title(), GameManager.mode_hint())
+	pause_menu = PauseMenu.new()
+	add_child(pause_menu)
 	if "--nohud" in OS.get_cmdline_user_args():
 		hud.visible = false  # чистые кадры для картинок режимов
+		pause_menu.visible = false
 	if not multiplayer.is_server():
 		GameManager.notify_arena_ready()
 
@@ -325,13 +342,19 @@ func _start_round() -> void:
 	_time_left = round_duration
 	_last_second = ceili(_time_left)
 	_show_timer.rpc(_last_second)
+	# Первый раунд матча: сначала показываем, кто какими кнопками играет.
+	if GameManager.rounds_played == 0 and controls_intro > 0.0 and not GameManager.demo_mode:
+		_show_controls.rpc(controls_intro)
+		await get_tree().create_timer(controls_intro, false).timeout
+		if not is_inside_tree():
+			return
 	_announce.rpc(map_title, UiStyle.CREAM, false)
-	await get_tree().create_timer(1.3).timeout
+	await get_tree().create_timer(1.3, false).timeout
 	for n in range(countdown_from, 0, -1):
 		if not is_inside_tree():
 			return
 		_announce.rpc(str(n), UiStyle.CREAM, false)
-		await get_tree().create_timer(0.75).timeout
+		await get_tree().create_timer(0.75, false).timeout
 	if not is_inside_tree():
 		return
 	_announce.rpc("FIGHT!", UiStyle.ACCENT, false)
@@ -401,7 +424,7 @@ func _on_knocked_out(pid: int) -> void:
 
 ## Режимы с респауном: выбывший жук через пару секунд появляется снова.
 func _respawn_later(pid: int) -> void:
-	await get_tree().create_timer(1.6).timeout
+	await get_tree().create_timer(1.6, false).timeout
 	if not is_inside_tree() or not _fighting or not GameManager.players.has(pid):
 		return
 	while bugs_root.has_node("Bug%d" % pid):
@@ -483,8 +506,8 @@ func finish_round(winner: int) -> void:
 func _next_round_later(replay: bool = false) -> void:
 	var wait := restart_delay
 	if replay:
-		wait = replay_delay + replay_length / replay_speed + 1.2
-	await get_tree().create_timer(wait + (1.5 if GameManager.is_match_over() else 0.0)).timeout
+		wait = replay_delay + replay_wall + 1.2
+	await get_tree().create_timer(wait + (1.5 if GameManager.is_match_over() else 0.0), false).timeout
 	if not is_inside_tree():
 		return
 	# Сначала убираем жуков и даём сети разослать их удаление, потом грузим новую арену.
@@ -495,6 +518,11 @@ func _next_round_later(replay: bool = false) -> void:
 	await get_tree().process_frame
 	if is_inside_tree():
 		GameManager.next_round()
+
+
+@rpc("authority", "call_local", "reliable")
+func _show_controls(seconds: float) -> void:
+	pause_menu.show_controls(seconds)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -551,6 +579,30 @@ func _build_mode_props() -> void:
 	pass
 
 
+## Случайная точка для бонуса. Арена с некруглым полем (футбол) задаёт свою.
+func random_pickup_spot() -> Vector3:
+	var a := randf() * TAU
+	return Vector3(cos(a), 0, sin(a)) * sqrt(randf()) * floor_radius * 0.65
+
+
+## Бонус должен быть достижим: на полу, не у самого края и не внутри камешка или капли.
+func pickup_spot_ok(p: Vector3) -> bool:
+	for k in 8:
+		var a := TAU * k / 8.0
+		if not is_on_floor(p + Vector3(cos(a), 0, sin(a)) * 1.2):
+			return false
+	var q := PhysicsShapeQueryParameters3D.new()
+	var sphere := SphereShape3D.new()
+	sphere.radius = 0.8
+	q.shape = sphere
+	q.transform = Transform3D(Basis.IDENTITY, p + Vector3.UP * 0.3)
+	q.collide_with_areas = false
+	for hit: Dictionary in get_world_3d().direct_space_state.intersect_shape(q, 4):
+		if hit["collider"] is StaticBody3D:
+			return false
+	return true
+
+
 func _update_pickups(delta: float) -> void:
 	_pickup_timer -= delta
 	if _pickup_timer <= 0.0:
@@ -559,10 +611,9 @@ func _update_pickups(delta: float) -> void:
 			var kinds: Array[String] = ["speed", "power", "super"]
 			if GameManager.uses_hp():
 				kinds.append_array(["heal", "heal"])
-			for attempt in 12:
-				var a := randf() * TAU
-				var p := Vector3(cos(a), 0, sin(a)) * randf_range(0.0, floor_radius * 0.7)
-				if is_on_floor(p):
+			for attempt in 20:
+				var p := random_pickup_spot()
+				if pickup_spot_ok(p):
 					_pickup_seq += 1
 					_pickup_data[_pickup_seq] = {"kind": kinds.pick_random(), "pos": p}
 					_spawn_pickup.rpc(_pickup_seq, _pickup_data[_pickup_seq]["kind"], p)
@@ -665,9 +716,15 @@ func _update_camera(delta: float) -> void:
 	var zoom := camera_zoom(spread)
 	var goal := camera_focus(center, alive)
 	if _replay_t >= 0.0:
-		# Повтор: камера наезжает на место решающего удара.
-		goal = _replay_focus
-		zoom = _replay_zoom
+		# Повтор: камера ниже и ближе, медленно облетает место удара, в момент удара — наезд.
+		_replay_punch = move_toward(_replay_punch, 0.0, delta * 1.6)
+		_cam_target = _cam_target.lerp(_replay_focus, 1.0 - exp(-6.0 * delta))
+		_cam_zoom = lerpf(_cam_zoom, _replay_zoom * (1.0 - 0.22 * _replay_punch), 1.0 - exp(-6.0 * delta))
+		var yaw := lerpf(-0.5, 0.5, _replay_u)
+		var off := Vector3(0, camera_offset.y * 0.42, camera_offset.z * 1.15).rotated(Vector3.UP, yaw)
+		camera.position = _cam_target + off * _cam_zoom
+		camera.look_at(_cam_target + Vector3.UP * 0.5)
+		return
 	var follow := 5.0 if _replay_t >= 0.0 else 2.0  # в повторе камера держит удар плотно
 	_cam_target = _cam_target.lerp(goal, 1.0 - exp(-follow * delta))
 	_cam_zoom = lerpf(_cam_zoom, zoom, 1.0 - exp(-3.0 * delta))
@@ -861,7 +918,7 @@ func _started_visual() -> bool:
 func _start_replay_later() -> void:
 	if _rec.size() < 10:
 		return
-	await get_tree().create_timer(replay_delay).timeout
+	await get_tree().create_timer(replay_delay, false).timeout
 	if is_inside_tree():
 		_begin_replay()
 
@@ -894,10 +951,18 @@ func _begin_replay() -> void:
 				_replay_focus = frame[pid]["pos"]
 	bugs_root.visible = false
 	_replay_t = 0.0
+	_replay_u = 0.0
+	_replay_f = 0.0
+	_replay_punch = 0.0
+	hud.visible = false
+	pause_menu.visible = false
+	_find_impact()
+	_build_warp()
 	_update_replay(0.0)
 	# Повтор начинается со склейки: камера сразу на месте драки.
 	_cam_target = _replay_focus
-	_cam_zoom = _replay_zoom
+	_cam_zoom = _replay_zoom * 1.1
+	_debug_replay_shots()
 	_show_replay_ui(true)
 	hud.show_banner("REPLAY", UiStyle.CREAM, false)
 
@@ -905,12 +970,16 @@ func _begin_replay() -> void:
 func _update_replay(delta: float) -> void:
 	if _replay_t < 0.0:
 		return
-	_replay_t += delta * replay_speed
-	var f := _replay_t * Engine.physics_ticks_per_second
-	var i := int(f)
-	if i >= _rec.size() - 1:
+	_replay_t += delta
+	_replay_u += delta / replay_wall
+	if _replay_u >= 1.0:
 		_end_replay()
 		return
+	var f := _warp(_replay_u) * float(_rec.size() - 1)
+	var i := mini(int(f), _rec.size() - 2)
+	if _replay_f < float(_replay_impact) and f >= float(_replay_impact):
+		_replay_hit_moment()
+	_replay_f = f
 	var a: Dictionary = _rec[i]
 	var b: Dictionary = _rec[i + 1]
 	var w := f - float(i)
@@ -940,11 +1009,84 @@ func _update_replay(delta: float) -> void:
 	_replay_track()
 
 
+## Для проверки повтора без окна: --replayshots=папка — кадры повтора каждые 0,3 с, потом выход.
+func _debug_replay_shots() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--replayshots="):
+			var k := 0
+			while _replay_t >= 0.0 and is_inside_tree():
+				get_viewport().get_texture().get_image().save_png("%s/r%02d.png" % [arg.get_slice("=", 1), k])
+				k += 1
+				await get_tree().create_timer(0.3, false).timeout
+			get_tree().quit()
+
+
+## Решающий удар — самый резкий рывок скорости у вылетевшего жука до вылета.
+func _find_impact() -> void:
+	_replay_impact = int(_rec.size() * 0.6)
+	var best := 0.0
+	for i in range(1, _rec.size()):
+		var a: Dictionary = _rec[i - 1]
+		var b: Dictionary = _rec[i]
+		if not a.has(_replay_ko_pid) or not b.has(_replay_ko_pid):
+			continue
+		if bool(b[_replay_ko_pid]["out"]):
+			break
+		var dv := ((b[_replay_ko_pid]["vel"] as Vector3) - (a[_replay_ko_pid]["vel"] as Vector3)).length()
+		if dv > best:
+			best = dv
+			_replay_impact = i
+
+
+## Время повтора неравномерное: у удара кадры тянутся в replay_slowmo раз дольше.
+## Таблица: доля времени на экране -> доля записи.
+func _build_warp() -> void:
+	var n := 96
+	var p := float(_replay_impact) / float(maxi(_rec.size() - 1, 1))
+	var cum := PackedFloat32Array()
+	cum.resize(n + 1)
+	cum[0] = 0.0
+	for k in n:
+		var x := (k + 0.5) / n
+		var w := 1.0 + (replay_slowmo - 1.0) * exp(-pow((x - p) / 0.09, 2.0))
+		cum[k + 1] = cum[k] + w
+	_replay_warp = cum
+	for k in n + 1:
+		_replay_warp[k] = cum[k] / cum[n]
+
+
+func _warp(u: float) -> float:
+	var n := _replay_warp.size() - 1
+	if n <= 0:
+		return u
+	for k in n:
+		if _replay_warp[k + 1] >= u:
+			var span := maxf(_replay_warp[k + 1] - _replay_warp[k], 0.0001)
+			return (k + (u - _replay_warp[k]) / span) / n
+	return 1.0
+
+
+## Момент удара в повторе: вспышка, звёздочка удара, звук и «наезд» камеры.
+func _replay_hit_moment() -> void:
+	_replay_punch = 1.0
+	var g: BaseBug = _replay_ghosts.get(_replay_ko_pid)
+	if g != null:
+		Fx.impact(_replay_root, g.global_position + Vector3.UP * 0.6, Color(1, 0.95, 0.6), 1.6)
+		Fx.flash_light(_replay_root, g.global_position + Vector3.UP, Color(1, 0.95, 0.8), 6.0, 7.0, 0.4)
+	Sound.play("hit_3", 2.0, 0.7)
+	if _replay_flash != null:
+		_replay_flash.modulate.a = 0.55
+		_replay_flash.create_tween().tween_property(_replay_flash, "modulate:a", 0.0, 0.35)
+
+
 ## Камера повтора: между тем, кто вылетит, и ближайшим к нему (обычно это тот, кто ударил).
 ## Чем они ближе, тем крупнее план.
 func _replay_track() -> void:
 	var ko: BaseBug = _replay_ghosts.get(_replay_ko_pid)
-	if ko == null or ko.is_out or not ko.visible:
+	if ko != null and ko.is_out:
+		_replay_zoom = 0.95  # вылетел: камера чуть отъезжает, чтобы был виден полёт
+		return
+	if ko == null or not ko.visible:
 		return
 	var near: BaseBug = null
 	var best := 6.0
@@ -965,6 +1107,8 @@ func _replay_track() -> void:
 
 func _end_replay() -> void:
 	_replay_t = -1.0
+	hud.visible = not "--nohud" in OS.get_cmdline_user_args()
+	pause_menu.visible = hud.visible
 	_show_replay_ui(false)
 	if _replay_root != null:
 		_replay_root.queue_free()
@@ -992,7 +1136,13 @@ func _show_replay_ui(on: bool) -> void:
 			if not top:
 				tw.tween_property(bar, "position:y", view.y - 110.0, 0.35).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 		var tag := Label.new()
-		tag.text = "● REPLAY  ×%.1f" % replay_speed
+		tag.text = "● REPLAY"
+		_replay_flash = ColorRect.new()
+		_replay_flash.color = Color(1, 1, 1)
+		_replay_flash.modulate.a = 0.0
+		_replay_flash.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_replay_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_replay_ui.add_child(_replay_flash)
 		tag.add_theme_font_size_override("font_size", 44)
 		tag.add_theme_color_override("font_color", Color(1.0, 0.35, 0.3))
 		tag.position = Vector2(60, 30)

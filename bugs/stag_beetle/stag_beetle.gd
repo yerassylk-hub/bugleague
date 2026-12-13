@@ -34,7 +34,7 @@ func use_ability() -> void:
 	target.flip_over()
 	target._fx.rpc("tossed", Vector3.ZERO)
 	apply_central_impulse(facing * 2.0)
-	get_tree().create_timer(toss_ghost_time).timeout.connect(func() -> void:
+	get_tree().create_timer(toss_ghost_time, false).timeout.connect(func() -> void:
 		if is_instance_valid(target) and is_inside_tree():
 			remove_collision_exception_with(target))
 

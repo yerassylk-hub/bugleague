@@ -53,6 +53,15 @@ func camera_focus(center: Vector3, _alive_bugs: Array[BaseBug]) -> Vector3:
 	return center * 0.2 + b * 0.3
 
 
+## Бонусы — только внутри поля, а не на газоне за бортиками.
+func random_pickup_spot() -> Vector3:
+	return Vector3(randf_range(-half_length + 1.5, half_length - 1.5), 0, randf_range(-half_width + 1.0, half_width - 1.0))
+
+
+func pickup_spot_ok(p: Vector3) -> bool:
+	return absf(p.x) < half_length - 1.0 and absf(p.z) < half_width - 0.8 and absf(p.x) > 1.0
+
+
 func camera_zoom(_spread: float) -> float:
 	return 1.18
 
@@ -103,11 +112,11 @@ func _on_goal(team: int) -> void:
 	announce("GOAL!", team_color(team), false)
 	shake(0.8)
 	if _goals[team] >= goals_to_win:
-		await get_tree().create_timer(1.0).timeout
+		await get_tree().create_timer(1.0, false).timeout
 		if is_inside_tree():
 			_team_wins(team)
 		return
-	await get_tree().create_timer(1.4).timeout
+	await get_tree().create_timer(1.4, false).timeout
 	if not is_inside_tree():
 		return
 	_kickoff()
@@ -125,13 +134,13 @@ func _kickoff() -> void:
 			b.teleport(p)
 		elif b == null:
 			_spawn_player(pid, p)
-	await get_tree().create_timer(0.6).timeout
+	await get_tree().create_timer(0.6, false).timeout
 	for n in range(countdown_from, 0, -1):
 		if not is_inside_tree():
 			return
 		_time_left = time_keep
 		announce(str(n), UiStyle.CREAM, false)
-		await get_tree().create_timer(0.75).timeout
+		await get_tree().create_timer(0.75, false).timeout
 	if not is_inside_tree():
 		return
 	_time_left = time_keep

@@ -1250,12 +1250,12 @@ func _build_settings(root: Control) -> Control:
 	head.label_settings.font = _logo_font()
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	v.add_child(head)
-	_slider_row(v, "VOLUME", Settings.master_volume, func(x: float) -> void: Settings.master_volume = x)
-	_slider_row(v, "MUSIC", Settings.music_volume, func(x: float) -> void: Settings.music_volume = x)
-	_slider_row(v, "SOUND EFFECTS", Settings.sfx_volume, func(x: float) -> void: Settings.sfx_volume = x)
-	_slider_row(v, "SCREEN SHAKE", Settings.screen_shake, func(x: float) -> void: Settings.screen_shake = x)
-	_toggle_row(v, "FULLSCREEN", Settings.fullscreen, func(on: bool) -> void: Settings.fullscreen = on)
-	_toggle_row(v, "VSYNC", Settings.vsync, func(on: bool) -> void: Settings.vsync = on)
+	SettingsUI.slider_row(v, "VOLUME", Settings.master_volume, func(x: float) -> void: Settings.master_volume = x)
+	SettingsUI.slider_row(v, "MUSIC", Settings.music_volume, func(x: float) -> void: Settings.music_volume = x)
+	SettingsUI.slider_row(v, "SOUND EFFECTS", Settings.sfx_volume, func(x: float) -> void: Settings.sfx_volume = x)
+	SettingsUI.slider_row(v, "SCREEN SHAKE", Settings.screen_shake, func(x: float) -> void: Settings.screen_shake = x)
+	SettingsUI.toggle_row(v, "FULLSCREEN", Settings.fullscreen, func(on: bool) -> void: Settings.fullscreen = on)
+	SettingsUI.toggle_row(v, "VSYNC", Settings.vsync, func(on: bool) -> void: Settings.vsync = on)
 	var row := _row(v)
 	var tut := UiStyle.button("HOW TO PLAY", UiStyle.STONE, 22)
 	tut.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1268,69 +1268,6 @@ func _build_settings(root: Control) -> Control:
 	close.pressed.connect(func() -> void: holder.visible = false)
 	row.add_child(close)
 	return holder
-
-
-func _slider_row(parent: Control, text: String, value: float, setter: Callable) -> void:
-	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 14)
-	parent.add_child(h)
-	var l := UiStyle.label(text, 19, UiStyle.CREAM)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	l.custom_minimum_size.x = 190
-	h.add_child(l)
-	var s := HSlider.new()
-	s.min_value = 0.0
-	s.max_value = 1.0
-	s.step = 0.05
-	s.value = value
-	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	s.custom_minimum_size.y = 30
-	var track := StyleBoxFlat.new()
-	track.bg_color = Color(1, 1, 1, 0.14)
-	track.set_corner_radius_all(6)
-	track.content_margin_top = 5
-	track.content_margin_bottom = 5
-	var fill := track.duplicate() as StyleBoxFlat
-	fill.bg_color = UiStyle.ACCENT
-	s.add_theme_stylebox_override("slider", track)
-	s.add_theme_stylebox_override("grabber_area", fill)
-	s.add_theme_stylebox_override("grabber_area_highlight", fill)
-	var knob := _circle_texture(26, UiStyle.CREAM)
-	s.add_theme_icon_override("grabber", knob)
-	s.add_theme_icon_override("grabber_highlight", _circle_texture(30, Color(1, 1, 1)))
-	h.add_child(s)
-	var pct := UiStyle.label("%d%%" % roundi(value * 100), 17, UiStyle.MUTED)
-	pct.custom_minimum_size.x = 56
-	h.add_child(pct)
-	s.value_changed.connect(func(x: float) -> void:
-		setter.call(x)
-		pct.text = "%d%%" % roundi(x * 100)
-		Settings.apply()
-		Settings.save())
-
-
-func _toggle_row(parent: Control, text: String, on: bool, setter: Callable) -> void:
-	var h := HBoxContainer.new()
-	parent.add_child(h)
-	var l := UiStyle.label(text, 19, UiStyle.CREAM)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	h.add_child(l)
-	var b := UiStyle.button("ON" if on else "OFF", UiStyle.SAGE if on else UiStyle.STONE, 20)
-	b.custom_minimum_size.x = 110
-	b.toggle_mode = true
-	b.button_pressed = on
-	h.add_child(b)
-	b.toggled.connect(func(pressed: bool) -> void:
-		setter.call(pressed)
-		b.text = "ON" if pressed else "OFF"
-		var c := UiStyle.SAGE if pressed else UiStyle.STONE
-		b.add_theme_stylebox_override("normal", UiStyle.box(c))
-		b.add_theme_stylebox_override("hover", UiStyle.box(c.lightened(0.12)))
-		b.add_theme_stylebox_override("pressed", UiStyle.box(c.darkened(0.06), 18, 2))
-		Settings.apply()
-		Settings.save())
 
 
 func _build_picker(root: Control) -> Control:
@@ -1648,15 +1585,3 @@ func _open_modes() -> void:
 	_modes.visible = true
 	_modes.modulate.a = 0.0
 	_modes.create_tween().tween_property(_modes, "modulate:a", 1.0, 0.18)
-
-
-static func _circle_texture(d: int, color: Color) -> ImageTexture:
-	var img := Image.create(d, d, false, Image.FORMAT_RGBA8)
-	var c := (d - 1) / 2.0
-	for y in d:
-		for x in d:
-			var dist := Vector2(x - c, y - c).length()
-			var a := clampf(c - dist + 0.5, 0.0, 1.0)
-			var edge := clampf(c - 2.5 - dist + 0.5, 0.0, 1.0)
-			img.set_pixel(x, y, Color(UiStyle.OUTLINE.lerp(color, edge), a))
-	return ImageTexture.create_from_image(img)

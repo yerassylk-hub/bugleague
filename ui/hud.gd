@@ -107,17 +107,12 @@ func _ready() -> void:
 	hint_box.offset_bottom = -22
 	hint_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(hint_box)
-	var hint := UiStyle.pill(Color(UiStyle.INK, 0.6), "On your back? Press ATTACK to get up        Esc: menu", 19, UiStyle.MUTED)
+	var hint := UiStyle.pill(Color(UiStyle.INK, 0.6), "On your back? Press HIT to get up        Esc: pause", 19, UiStyle.MUTED)
 	hint_box.add_child(hint)
 
 	GameManager.scores_changed.connect(_rebuild)
 	GameManager.lobby_changed.connect(_rebuild)
 	_rebuild()
-
-
-func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("ui_cancel"):
-		GameManager.leave_to_menu()
 
 
 ## Название и подсказка режима. Подсказка прячется через несколько секунд.
