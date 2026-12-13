@@ -28,6 +28,8 @@ var _best_cp: Dictionary = {}
 
 
 func _init() -> void:
+	arena_scale = 1.0  # у режима свои размеры, общее растяжение арен не нужно
+	edge_grip = 0.0  # своя физика края у режима
 	map_title = "SUNFLOWER CLIMB"
 	floor_radius = 100.0
 	round_duration = 100.0

@@ -20,6 +20,8 @@ var _scoring: bool = false
 
 
 func _init() -> void:
+	arena_scale = 1.0  # у режима свои размеры, общее растяжение арен не нужно
+	edge_grip = 0.0  # своя физика края у режима
 	map_title = "BACKYARD CUP"
 	floor_radius = 30.0
 	round_duration = 120.0

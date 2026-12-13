@@ -84,6 +84,8 @@ var _trip_bar: ProgressBar
 
 
 func _init() -> void:
+	arena_scale = 1.0  # у режима свои размеры, общее растяжение арен не нужно
+	edge_grip = 0.0  # своя физика края у режима
 	map_title = "LILY RAFT"
 	floor_radius = 5.0
 	round_duration = 75.0
