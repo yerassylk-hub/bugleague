@@ -23,6 +23,7 @@ body_radius = 0.5
 move_force = 24.0
 max_speed = 6.6
 ability_cooldown = 5.0
+flash_impulse = 7.0
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="."]
 shape = SubResource("SphereShape3D_body")

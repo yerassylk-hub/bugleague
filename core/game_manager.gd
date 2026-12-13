@@ -204,16 +204,17 @@ func _open_router_port() -> void:
 	public_ip = ""
 	upnp_changed.emit()
 	_upnp_thread = Thread.new()
-	_upnp_thread.start(_upnp_worker)
+	# Объект создаём в основном потоке: Godot ругается, если класс впервые создаётся в фоновом.
+	_upnp_thread.start(_upnp_worker.bind(UPNP.new()))
 
 
 ## В отдельном потоке: поиск роутера занимает пару секунд, игра не должна замирать.
-func _upnp_worker() -> void:
-	var upnp := UPNP.new()
+func _upnp_worker(upnp: UPNP) -> void:
 	var ip := ""
 	var err := upnp.discover(2000, 2, "InternetGatewayDevice")
-	var gw := upnp.get_gateway()
-	if err == UPNP.UPNP_RESULT_SUCCESS and gw != null and gw.is_valid_gateway():
+	# get_gateway() без найденных устройств печатает ошибку в консоль — спрашиваем только после успеха.
+	var gw: UPNPDevice = upnp.get_gateway() if err == UPNP.UPNP_RESULT_SUCCESS and upnp.get_device_count() > 0 else null
+	if gw != null and gw.is_valid_gateway():
 		if upnp.add_port_mapping(PORT, PORT, "Bug League", "UDP", 0) == UPNP.UPNP_RESULT_SUCCESS:
 			ip = upnp.query_external_address()
 		else:

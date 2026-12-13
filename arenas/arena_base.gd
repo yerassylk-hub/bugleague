@@ -61,6 +61,7 @@ func _ready() -> void:
 	bounds.body_exited.connect(_on_body_exited)
 	GameManager.peer_left.connect(_on_peer_left)
 	build_world()
+	_optimize_shadows()
 	_build_mode_props()
 	hud.set_mode(GameManager.mode_title(), GameManager.mode_hint())
 	if not multiplayer.is_server():
@@ -125,6 +126,21 @@ func _physics_process(delta: float) -> void:
 			b.knock_out()
 			continue
 		arena_physics(b, delta)
+
+
+## Тени нужны только на самой арене. Декор вокруг (камыши, грибы, облака, кусты) их не отбрасывает:
+## каждая такая тень — ещё несколько проходов отрисовки, на слабых ноутбуках это заметно.
+func _optimize_shadows() -> void:
+	if sun.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS:
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	var limit := floor_radius + 2.5
+	for n: Node in find_children("*", "GeometryInstance3D", true, false):
+		var g := n as GeometryInstance3D
+		if bugs_root.is_ancestor_of(g):
+			continue
+		var c := g.global_transform * g.get_aabb().get_center()
+		if Vector2(c.x, c.z).length() > limit or c.y < -1.5 or c.y > 6.0:
+			g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 ## Тряска камеры (вызывается эффектами через группу «arena»).
@@ -238,6 +254,14 @@ func _end_round(winner: int, timed_out: bool) -> void:
 	GameManager.add_win(winner)
 	_round_over.rpc(winner, timed_out)
 	await get_tree().create_timer(restart_delay + (1.5 if GameManager.is_match_over() else 0.0)).timeout
+	if not is_inside_tree():
+		return
+	# Сначала убираем жуков и даём сети разослать их удаление, потом грузим новую арену.
+	# Иначе удаление приходит клиентам уже после смены сцены (ошибка on_despawn_receive).
+	for c in bugs_root.get_children():
+		c.queue_free()
+	await get_tree().process_frame
+	await get_tree().process_frame
 	if is_inside_tree():
 		GameManager.next_round()
 

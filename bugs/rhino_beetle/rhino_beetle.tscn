@@ -14,14 +14,20 @@ axis_lock_linear_y = true
 axis_lock_angular_x = true
 axis_lock_angular_y = true
 axis_lock_angular_z = true
-mass = 1.6
+mass = 1.35
 physics_material_override = SubResource("PhysicsMaterial_shell")
 gravity_scale = 0.0
 linear_damp = 4.0
 script = ExtResource("1_bug")
 body_radius = 0.65
-move_force = 36.0
+move_force = 28.0
 max_speed = 5.3
+turn_speed = 9.0
+attack_impulse = 5.0
+momentum_transfer = 0.3
+attack_cooldown = 0.55
+ability_cooldown = 5.5
+charge_hit_impulse = 10.0
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="."]
 shape = SubResource("SphereShape3D_body")
