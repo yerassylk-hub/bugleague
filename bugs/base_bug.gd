@@ -56,10 +56,10 @@ const PLAYER_COLORS: Array[Color] = [
 @export var ability_cooldown: float = 4.0
 
 @export_group("Здоровье (режим PVP)")
-## 0 — считается от массы: 60 + 40 × масса (тяжёлые живучее).
+## 0 — считается от массы: 80 + 40 × масса (тяжёлые живучее).
 @export var max_hp: float = 0.0
 ## Сколько HP отнимает единица импульса толчка.
-@export var damage_per_impulse: float = 1.6
+@export var damage_per_impulse: float = 0.4
 ## Удар по перевёрнутому жуку больнее.
 @export var flipped_damage_mult: float = 1.4
 
@@ -72,6 +72,8 @@ var is_flipped: bool = false
 var facing_yaw: float = 0.0
 var sync_velocity: Vector3 = Vector3.ZERO
 var hp: float = 100.0
+## Сколько силы ударов жук получил за раунд (только сервер). В CLASSIC по таймеру побеждает тот, кого били меньше.
+var hits_taken: float = 0.0
 ## Усиления от бонусов на арене (секунд осталось). Синхронизируются для эффектов.
 var speed_boost: float = 0.0
 var power_boost: float = 0.0
@@ -123,7 +125,7 @@ func _ready() -> void:
 	axis_lock_angular_z = true
 	_normal_linear_damp = linear_damp
 	if max_hp <= 0.0:
-		max_hp = roundf(60.0 + 40.0 * mass)
+		max_hp = roundf(80.0 + 40.0 * mass)
 	hp = max_hp
 	model = BugModel.new()
 	model.bug = self
@@ -203,6 +205,7 @@ func push(direction: Vector3, force: float) -> void:
 	_fx.rpc("hit", direction)
 	if not is_flipped and force / mass >= flip_speed_threshold:
 		flip_over()
+	hits_taken += force
 	if GameManager.uses_hp():
 		take_damage(force * damage_per_impulse * (flipped_damage_mult if was_flipped else 1.0))
 
@@ -464,6 +467,11 @@ func _demo_input() -> Dictionary:
 		"attack": best < 2.2 and fmod(t, 0.5) < 0.1,
 		"ability": fmod(t, 3.0) < 0.05,
 	}
+
+
+## Беспомощен ли жук (на спине или оглушён) — такого легче столкнуть с арены.
+func is_helpless() -> bool:
+	return is_flipped or _stun_timer > 0.0
 
 
 func _try_attack() -> void:

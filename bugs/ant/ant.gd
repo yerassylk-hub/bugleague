@@ -80,8 +80,8 @@ func on_model_fx(m: BugModel, kind: String) -> void:
 # Очень быстрые слабые укусы; каждый третий подряд — мощный.
 
 @export_group("Серия укусов")
-@export var bite_impulse: float = 3.2
-@export var combo_impulse: float = 8.0
+@export var bite_impulse: float = 3.6
+@export var combo_impulse: float = 11.0
 ## Сколько секунд между укусами, чтобы серия не сбросилась.
 @export var combo_window: float = 0.8
 

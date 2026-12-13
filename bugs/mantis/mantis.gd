@@ -185,8 +185,8 @@ func animate_model(m: BugModel, delta: float) -> void:
 # Два быстрых взмаха серпами подряд с большой дальностью.
 
 @export_group("Двойной взмах")
-@export var slash_first: float = 4.5
-@export var slash_second: float = 5.5
+@export var slash_first: float = 4.0
+@export var slash_second: float = 4.8
 @export var slash_delay: float = 0.16
 
 

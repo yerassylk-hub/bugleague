@@ -199,6 +199,10 @@ func _drive(arena: Node, b: Node, bugs: Array, delta: float) -> void:
 			"ant": use = best < 3.0 and ang < 0.5
 			"firefly": use = best < b.flash_radius
 			"mantis": use = best < 2.6 and rng.randf() < 0.15
+			"ladybug": use = best < 2.2
+			"stag_beetle": use = best < b.body_radius + b.grab_reach + target.body_radius and ang < 0.6
+			"bumblebee": use = best < 3.5 and bugs.size() > 1
+			"bombardier": use = best < 2.5
 		if use and rng.randf() < skill:
 			_btn(pid, "ability", true); m["ab"] = true
 			m["ab_wait"] = rng.randf_range(0.2, 0.8)

@@ -6,7 +6,7 @@ extends BaseBug
 @export_group("Бросок")
 @export var grab_reach: float = 1.0
 @export_range(10.0, 180.0) var grab_arc_deg: float = 100.0
-@export var toss_impulse: float = 10.0
+@export var toss_impulse: float = 9.0
 ## Сколько секунд брошенный жук пролетает сквозь оленя.
 @export var toss_ghost_time: float = 0.35
 
@@ -98,9 +98,9 @@ func on_model_fx(m: BugModel, kind: String) -> void:
 # Короткий щипок жвалами: толкает слабо, зато оглушает и отнимает больше здоровья.
 
 @export_group("Щипок")
-@export var pinch_impulse: float = 3.0
-@export var pinch_stun: float = 0.35
-@export var pinch_extra_damage: float = 6.0
+@export var pinch_impulse: float = 3.5
+@export var pinch_stun: float = 0.12
+@export var pinch_extra_damage: float = 1.5
 
 
 func _init() -> void:
@@ -108,6 +108,7 @@ func _init() -> void:
 	attack_arc_deg = 70.0
 	attack_cooldown = 0.6
 	attack_swoosh = false
+	ability_cooldown = 6.0
 
 
 func primary_attack() -> void:

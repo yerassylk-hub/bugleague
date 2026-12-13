@@ -5,7 +5,7 @@ extends BaseBug
 
 @export_group("Пар")
 @export var blast_range: float = 3.0
-@export_range(10.0, 180.0) var blast_arc_deg: float = 80.0
+@export_range(10.0, 360.0) var blast_arc_deg: float = 360.0
 @export var blast_impulse: float = 9.0
 @export var blast_stun: float = 0.5
 ## Рывок вперёд от выхлопа.
@@ -23,7 +23,7 @@ func use_ability() -> void:
 		if dist > blast_range or (to_other.length() > 0.01 and back.angle_to(to_other) > deg_to_rad(blast_arc_deg) * 0.5):
 			continue
 		var k := 1.0 - 0.5 * clampf(dist / blast_range, 0.0, 1.0)
-		other.push((back * 2.0 + to_other.normalized()).normalized(), blast_impulse * k)
+		other.push(to_other.normalized() if to_other.length() > 0.01 else back, blast_impulse * k)
 		other.stun(blast_stun)
 	apply_central_impulse(-back * rocket_impulse)
 
@@ -73,11 +73,11 @@ func on_model_fx(m: BugModel, kind: String) -> void:
 	m.squash(Vector3(0.8, 0.9, 1.4))
 	var back := -get_facing()
 	var root := m.fx_root()
-	# Облако пара, расходящееся конусом назад.
-	for i in 5:
-		var spread := deg_to_rad(lerpf(-blast_arc_deg * 0.4, blast_arc_deg * 0.4, i / 4.0))
+	# Облако пара, расходящееся кольцом (или конусом назад, если blast_arc_deg меньше).
+	for i in 8:
+		var spread := deg_to_rad(blast_arc_deg) * (float(i) / 8.0 - 0.5 + 0.0625)
 		var dir := back.rotated(Vector3.UP, spread)
-		Fx.burst(root, global_position + dir * (0.8 + i % 2 * 0.6) + Vector3.UP * 0.4, Color(1, 0.97, 0.92, 0.85), 8, 3.0, 0.5, false, -1.0, 0.9)
+		Fx.burst(root, global_position + dir * (0.9 + i % 2 * 0.5) + Vector3.UP * 0.4, Color(1, 0.97, 0.92, 0.85), 8, 3.0, 0.5, false, -1.0, 0.9)
 	Fx.burst(root, global_position + back * 0.7 + Vector3.UP * 0.4, Color(1, 0.6, 0.25), 10, 5.0, 0.3, true, 0.0, 0.5)
 	Fx.shake(m, 0.25)
 
@@ -88,12 +88,13 @@ func on_model_fx(m: BugModel, kind: String) -> void:
 @export_group("Горячие брызги")
 @export var spray_range: float = 2.3
 @export_range(10.0, 180.0) var spray_arc_deg: float = 70.0
-@export var spray_impulse: float = 3.2
-@export var spray_extra_damage: float = 4.0
+@export var spray_impulse: float = 5.5
+@export var spray_extra_damage: float = 1.0
 
 
 func _init() -> void:
-	attack_cooldown = 0.65
+	attack_cooldown = 0.6
+	attack_range = 1.6
 	attack_swoosh = false
 
 
