@@ -61,7 +61,7 @@ const PLAYER_COLORS: Array[Color] = [
 ## Сколько HP отнимает единица импульса толчка.
 @export var damage_per_impulse: float = 0.75
 ## Во сколько раз сильнее отлетают от ударов в PVP (там бой быстрее, чем в CLASSIC).
-@export var pvp_knockback: float = 1.3
+@export var pvp_knockback: float = 1.2
 ## Удар по перевёрнутому жуку больнее.
 @export var flipped_damage_mult: float = 1.4
 

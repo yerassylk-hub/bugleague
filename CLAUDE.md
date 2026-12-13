@@ -74,6 +74,7 @@ res://
 - Точки появления — узлы `Marker3D` в группе `spawn_points`.
 - Узел `Bugs` + `MultiplayerSpawner` `BugSpawner` (жуков спавнит только хост). Пример — `arenas/leaf_pond/`.
 - Скрипт арены — `extends ArenaBase` (`arenas/arena_base.gd`): там раунды, режимы, камера, виньетка. Арена только строит мир в `build_world()` и кладёт пол в `floor_node`. По желанию: `is_on_floor(pos)` для некруглого пола, `arena_physics(bug, delta)` для особой физики пола (только сервер), `animate_world(delta)` для декора.
+- Все арены растягиваются в `ArenaBase.arena_scale` (1.3) раз: пол (`floor_radius`), зона вылета, точки появления, камера. Арена со своими размерами растягивает их в `scale_arena(s)` (пример — лист).
 - Новая арена = папка `arenas/<id>/` (сцена по образцу `stump.tscn` + скрипт) и строка в `GameManager.ARENAS`. Каждый раунд выпадает случайная арена (не та же подряд).
 - Режимы — `GameManager.MODES`: `classic` (последний на арене) и `pvp` (у жуков есть HP: `GameManager.uses_hp()`, урон от толчков через `take_damage`, HP 0 или вылет = проигрыш; по таймеру побеждает тот, у кого больше HP). На всех аренах появляются бонусы (`ArenaBase`, группа «Бонусы на арене»): лечение (только pvp), скорость, сила, перезарядка суперсилы. Тест: `Godot --path . -- --local=4 --demo --map=stump --mode=pvp`.
 - У каждого жука 2 уникальных приёма: атака `primary_attack()` и суперсила `use_ability()`. Для выстрелов есть `shoot(...)`, свой визуал приёма — `_fx.rpc("move_...")` → `on_model_fx`. Описание приёмов — в `BugCatalog.INFO[...].desc`.
