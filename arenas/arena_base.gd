@@ -77,6 +77,8 @@ func _ready() -> void:
 	_optimize_shadows()
 	_build_mode_props()
 	hud.set_mode(GameManager.mode_title(), GameManager.mode_hint())
+	if "--nohud" in OS.get_cmdline_user_args():
+		hud.visible = false  # чистые кадры для картинок режимов
 	if not multiplayer.is_server():
 		GameManager.notify_arena_ready()
 
@@ -103,6 +105,46 @@ func arena_physics(_bug: BaseBug, _delta: float) -> void:
 	pass
 
 
+## Свои правила раунда (футбол, гонка, плот) — каждый кадр боя на сервере, до проверки таймера.
+func rules_tick(_delta: float) -> void:
+	pass
+
+
+## Начало раунда на сервере (сразу после появления жуков).
+func on_round_start() -> void:
+	pass
+
+
+## Жук нажал атаку (сервер). Футбол бьёт по мячу, плот — пердёж.
+func on_bug_attacked(_bug: BaseBug) -> void:
+	pass
+
+
+## В режимах с респауном выбывший жук возвращается в бой (футбол, гонка).
+func uses_respawn() -> bool:
+	return false
+
+
+## Появляются ли на арене бонусы.
+func uses_pickups() -> bool:
+	return true
+
+
+## Где появляется выбывший жук в режимах с респауном.
+func respawn_point(pid: int) -> Vector3:
+	var points := get_tree().get_nodes_in_group("spawn_points")
+	return (points[(pid - 1) % points.size()] as Node3D).global_position
+
+
+## Куда смотрит камера и насколько отъезжает.
+func camera_focus(center: Vector3, _alive_bugs: Array[BaseBug]) -> Vector3:
+	return center * 0.35
+
+
+func camera_zoom(spread: float) -> float:
+	return clampf(1.18 + spread / 26.0, 1.18, 1.4)
+
+
 # --- Цикл -----------------------------------------------------------------------
 
 func _process(delta: float) -> void:
@@ -123,7 +165,9 @@ func _process(delta: float) -> void:
 		if sec != _last_second:
 			_last_second = sec
 			_show_timer.rpc(sec)
-		_update_pickups(delta)
+		if uses_pickups():
+			_update_pickups(delta)
+		rules_tick(delta)
 		if _fighting and _time_left <= 0.0:
 			_on_time_up()
 
@@ -138,7 +182,8 @@ func _physics_process(delta: float) -> void:
 		if _fighting and not is_on_floor(b.global_position):
 			b.knock_out()
 			continue
-		_edge_grip(b)
+		if b.rim_radius <= 0.0:
+			_edge_grip(b)
 		arena_physics(b, delta)
 
 
@@ -210,6 +255,7 @@ func _start_round() -> void:
 	_announce.rpc("FIGHT!", UiStyle.ACCENT, false)
 	_set_controls(true)
 	_fighting = true
+	on_round_start()
 
 
 func _spawn_player(pid: int, pos: Vector3) -> void:
@@ -228,7 +274,13 @@ func _spawn_bug(data: Variant) -> Node:
 	bug.facing_yaw = atan2(-pos.x, -pos.z)
 	bug.controls_enabled = _fighting
 	bug.knocked_out.connect(_on_knocked_out)
+	bug.attacked.connect(_on_bug_attacked)
 	return bug
+
+
+func _on_bug_attacked(bug: BaseBug) -> void:
+	if multiplayer.is_server() and _fighting:
+		on_bug_attacked(bug)
 
 
 func _set_controls(on: bool) -> void:
@@ -252,11 +304,27 @@ func _on_peer_left(pid: int) -> void:
 func _on_knocked_out(pid: int) -> void:
 	if not multiplayer.is_server():
 		return
+	if uses_respawn():
+		if _fighting:
+			_respawn_later(pid)
+		return
 	_alive.erase(pid)
 	if not _fighting:
 		return
 	if _alive.is_empty() or (_alive.size() == 1 and GameManager.players.size() > 1):
 		_end_round(_alive[0] if _alive.size() == 1 else 0, false)
+
+
+## Режимы с респауном: выбывший жук через пару секунд появляется снова.
+func _respawn_later(pid: int) -> void:
+	await get_tree().create_timer(1.6).timeout
+	if not is_inside_tree() or not _fighting or not GameManager.players.has(pid):
+		return
+	while bugs_root.has_node("Bug%d" % pid):
+		await get_tree().process_frame
+		if not is_inside_tree() or not _fighting:
+			return
+	_spawn_player(pid, respawn_point(pid))
 
 
 ## Время вышло: в CLASSIC — ничья, в PVP побеждает тот, у кого больше всего здоровья (в долях).
@@ -285,6 +353,46 @@ func _end_round(winner: int, timed_out: bool) -> void:
 	_set_controls(false)
 	GameManager.add_win(winner)
 	_round_over.rpc(winner, timed_out)
+	_next_round_later()
+
+
+## Победа команды (футбол): победа каждому игроку команды и свой баннер.
+func end_round_team(pids: Array, banner: String, color: Color) -> void:
+	if _round_done:
+		return
+	_round_done = true
+	_fighting = false
+	_set_controls(false)
+	if pids.is_empty():
+		GameManager.add_win(0)
+	else:
+		for pid: int in pids:
+			GameManager.add_win(pid)
+		GameManager.rounds_played -= pids.size() - 1
+	_team_over.rpc(pids, banner, color)
+	_next_round_later()
+
+
+@rpc("authority", "call_local", "reliable")
+func _team_over(pids: Array, banner: String, color: Color) -> void:
+	hud.show_banner(banner, color, true)
+	for pid: int in pids:
+		var b := bugs_root.get_node_or_null("Bug%d" % pid) as BaseBug
+		if b != null:
+			b.model.play("victory")
+
+
+## Объявление на всех компьютерах (для арен со своими правилами).
+func announce(text: String, color: Color, long: bool = false) -> void:
+	_announce.rpc(text, color, long)
+
+
+## Победитель-игрок (для арен со своими правилами).
+func finish_round(winner: int) -> void:
+	_end_round(winner, false)
+
+
+func _next_round_later() -> void:
 	await get_tree().create_timer(restart_delay + (1.5 if GameManager.is_match_over() else 0.0)).timeout
 	if not is_inside_tree():
 		return
@@ -457,8 +565,8 @@ func _update_camera(delta: float) -> void:
 	var spread := 0.0
 	for b in alive:
 		spread = maxf(spread, b.global_position.distance_to(center))
-	_cam_target = _cam_target.lerp(center * 0.35, 1.0 - exp(-2.0 * delta))
-	var zoom := clampf(1.18 + spread / 26.0, 1.18, 1.4)
+	_cam_target = _cam_target.lerp(camera_focus(center, alive), 1.0 - exp(-2.0 * delta))
+	var zoom := camera_zoom(spread)
 	_shake = move_toward(_shake, 0.0, delta * 2.5)
 	var jitter := Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * _shake * 0.4
 	camera.position = _cam_target + camera_offset * zoom + jitter
@@ -537,3 +645,75 @@ static func disc(radius: float, height: float, segments: int = 64, bottom_scale:
 	c.height = height
 	c.radial_segments = segments
 	return c
+
+
+# --- Табло режима (футбол — счёт, гонка — полоски прогресса) -------------------------
+
+var _objective: Control
+
+
+func _objective_root() -> Control:
+	if _objective == null:
+		var layer := CanvasLayer.new()
+		layer.layer = 5
+		layer.visible = not "--nohud" in OS.get_cmdline_user_args()
+		add_child(layer)
+		_objective = VBoxContainer.new()
+		_objective.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+		_objective.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		_objective.grow_vertical = Control.GROW_DIRECTION_BEGIN
+		_objective.position.y -= 28.0
+		_objective.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		layer.add_child(_objective)
+	return _objective
+
+
+## Счёт двух команд внизу экрана.
+func show_scoreline(a: int, b: int, color_a: Color, color_b: Color) -> void:
+	var root := _objective_root()
+	for c in root.get_children():
+		c.queue_free()
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UiStyle.panel())
+	root.add_child(panel)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 26)
+	panel.add_child(row)
+	for part: Array in [[str(a), color_a], [":", UiStyle.CREAM], [str(b), color_b]]:
+		var l := UiStyle.title(part[0], 64, part[1])
+		row.add_child(l)
+	panel.pivot_offset = panel.size * 0.5
+	panel.scale = Vector2.ONE * 1.25
+	panel.create_tween().tween_property(panel, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+## Полоски прогресса игроков (pid -> 0..1) внизу экрана.
+func show_progress(progress: Dictionary) -> void:
+	var root := _objective_root()
+	var bars: Dictionary = root.get_meta("bars", {})
+	for pid: int in progress:
+		if not bars.has(pid):
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 10)
+			var tag := UiStyle.title("P%d" % pid, 26, GameManager.player_color(pid))
+			tag.custom_minimum_size.x = 52
+			row.add_child(tag)
+			var bar := ProgressBar.new()
+			bar.custom_minimum_size = Vector2(380, 18)
+			bar.show_percentage = false
+			bar.max_value = 1.0
+			var bg := StyleBoxFlat.new()
+			bg.bg_color = Color(0, 0, 0, 0.35)
+			bg.set_corner_radius_all(9)
+			var fg := StyleBoxFlat.new()
+			fg.bg_color = GameManager.player_color(pid)
+			fg.set_corner_radius_all(9)
+			bar.add_theme_stylebox_override("background", bg)
+			bar.add_theme_stylebox_override("fill", fg)
+			row.add_child(bar)
+			root.add_child(row)
+			bars[pid] = bar
+	root.set_meta("bars", bars)
+	for pid: int in progress:
+		var bar := bars[pid] as ProgressBar
+		bar.value = lerpf(bar.value, float(progress[pid]), 0.6)

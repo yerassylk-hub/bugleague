@@ -58,6 +58,8 @@ var _pick_btn: Button
 var _picker: Control
 var _settings: Control
 var _results: Control
+var _modes: Control  ## экран выбора режима
+var _mode_cards: Dictionary = {}  ## mode_id -> Button
 var _center: Control
 
 
@@ -98,7 +100,9 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not event.is_action_pressed("ui_cancel"):
 		return
-	if _picker.visible:
+	if _modes.visible:
+		_modes.visible = false
+	elif _picker.visible:
 		_close_picker()
 	elif _settings.visible:
 		_settings.visible = false
@@ -121,6 +125,8 @@ func _debug_cmdline() -> void:
 				_settings.visible = true
 			"picker":
 				_open_picker()
+			"modes":
+				_open_modes()
 
 
 # --- Действия ------------------------------------------------------------------------
@@ -820,6 +826,7 @@ func _build_ui() -> void:
 	_card.move_to_front()  # карточка видна поверх окна выбора: там показываются характеристики
 	_settings = _build_settings(root)
 	_results = _build_results(root)
+	_modes = _build_modes(root)
 
 
 func _build_logo(root: Control) -> void:
@@ -1385,23 +1392,131 @@ func _option_row(parent: Control, caption: String) -> HBoxContainer:
 
 func _mode_selector(parent: Control) -> void:
 	var h := _option_row(parent, "MODE")
-	var prev := UiStyle.round_button("‹", UiStyle.SLATE, 28)
-	prev.pressed.connect(_on_mode.bind(-1))
 	var label := UiStyle.label("", 32, UiStyle.CREAM)
 	label.label_settings.font = _logo_font()
-	label.custom_minimum_size.x = 380
-	var next := UiStyle.round_button("›", UiStyle.SLATE, 28)
-	next.pressed.connect(_on_mode.bind(1))
-	h.add_child(prev)
+	label.custom_minimum_size.x = 300
+	var change := UiStyle.button("CHANGE", UiStyle.ACCENT, 22)
+	change.pressed.connect(_open_modes)
 	h.add_child(label)
-	h.add_child(next)
+	h.add_child(change)
 	var hint := UiStyle.label("", 16, UiStyle.MUTED)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.custom_minimum_size.x = 560
 	parent.add_child(hint)
 	_mode_labels.append(label)
 	_mode_hints.append(hint)
-	_mode_arrows.append_array([prev, next])
+	_mode_arrows.append(change)
+
+
+# --- Экран выбора режима: карточки с картинкой, названием и описанием ---------------------
+
+func _build_modes(root: Control) -> Control:
+	var holder := Control.new()
+	holder.set_anchors_preset(Control.PRESET_FULL_RECT)
+	holder.visible = false
+	root.add_child(holder)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.55)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.gui_input.connect(func(e: InputEvent) -> void:
+		if e is InputEventMouseButton and e.pressed:
+			holder.visible = false)
+	holder.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	holder.add_child(center)
+	var panel := PanelContainer.new()
+	var ps := UiStyle.panel(30)
+	ps.bg_color = Color(UiStyle.INK, 0.95)
+	ps.content_margin_left = 36
+	ps.content_margin_right = 36
+	ps.content_margin_top = 26
+	ps.content_margin_bottom = 26
+	panel.add_theme_stylebox_override("panel", ps)
+	center.add_child(panel)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 18)
+	panel.add_child(v)
+	var head := UiStyle.title("CHOOSE A MODE", 54, UiStyle.CREAM)
+	head.label_settings.font = _logo_font()
+	v.add_child(head)
+	var grid := HFlowContainer.new()
+	grid.alignment = FlowContainer.ALIGNMENT_CENTER
+	grid.custom_minimum_size.x = 3 * 380 + 2 * 18
+	grid.add_theme_constant_override("h_separation", 18)
+	grid.add_theme_constant_override("v_separation", 18)
+	v.add_child(grid)
+	for id: String in GameManager.MODE_IDS:
+		grid.add_child(_mode_card(id, holder))
+	var close := UiStyle.button("CLOSE", UiStyle.STONE, 24)
+	close.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	close.pressed.connect(func() -> void: holder.visible = false)
+	v.add_child(close)
+	return holder
+
+
+func _mode_card(id: String, holder: Control) -> Control:
+	var info: Dictionary = GameManager.MODES[id]
+	var b := Button.new()
+	b.custom_minimum_size = Vector2(380, 352)
+	var normal := UiStyle.box(Color(1, 1, 1, 0.07), 20, 5)
+	var hover := UiStyle.box(Color(UiStyle.ACCENT, 0.28), 20, 5)
+	b.add_theme_stylebox_override("normal", normal)
+	b.add_theme_stylebox_override("hover", hover)
+	b.add_theme_stylebox_override("pressed", hover)
+	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	var v := VBoxContainer.new()
+	v.set_anchors_preset(Control.PRESET_FULL_RECT)
+	v.offset_left = 12
+	v.offset_right = -12
+	v.offset_top = 12
+	v.offset_bottom = -12
+	v.add_theme_constant_override("separation", 8)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(v)
+	# Картинка режима со скруглёнными углами.
+	var frame := PanelContainer.new()
+	var fs := StyleBoxFlat.new()
+	fs.bg_color = Color(0.2, 0.3, 0.25)
+	fs.set_corner_radius_all(14)
+	frame.add_theme_stylebox_override("panel", fs)
+	frame.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	frame.custom_minimum_size = Vector2(356, 200)
+	v.add_child(frame)
+	var art: String = info.get("art", "")
+	if art != "" and ResourceLoader.exists(art):
+		var pic := TextureRect.new()
+		pic.texture = load(art)
+		pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		frame.add_child(pic)
+	var n := UiStyle.label(String(info["name"]), 30, UiStyle.CREAM)
+	n.label_settings.font = _logo_font()
+	v.add_child(n)
+	var d := UiStyle.label(String(info.get("desc", info["hint"])), 16, UiStyle.MUTED)
+	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	d.custom_minimum_size.x = 340
+	v.add_child(d)
+	b.pressed.connect(func() -> void:
+		GameManager.set_mode(id)
+		holder.visible = false
+		_refresh())
+	_mode_cards[id] = b
+	return b
+
+
+func _open_modes() -> void:
+	for id: String in _mode_cards:
+		var b := _mode_cards[id] as Button
+		var on := id == GameManager.mode
+		b.add_theme_stylebox_override("normal", UiStyle.box(Color(UiStyle.ACCENT, 0.32) if on else Color(1, 1, 1, 0.07), 20, 5))
+	_modes.visible = true
+	_modes.modulate.a = 0.0
+	_modes.create_tween().tween_property(_modes, "modulate:a", 1.0, 0.18)
 
 
 static func _circle_texture(d: int, color: Color) -> ImageTexture:

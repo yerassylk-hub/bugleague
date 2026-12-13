@@ -26,10 +26,25 @@ const ARENAS: Array[String] = [
 	"res://arenas/frozen_puddle/frozen_puddle.tscn",
 ]
 ## Режимы игры: id -> название и подсказка (показываются в меню и в HUD).
-const MODE_IDS: Array[String] = ["classic", "pvp"]
+const MODE_IDS: Array[String] = ["classic", "pvp", "soccer", "race", "raft"]
+## У режима может быть свой список арен ("arenas"), иначе — случайная из ARENAS.
+## "art" — картинка для экрана выбора режима, "desc" — описание там же.
 const MODES: Dictionary = {
-	"classic": {"name": "CLASSIC", "hint": "Knock everyone off the arena. Last bug standing wins. Grab power-ups!"},
-	"pvp": {"name": "PVP BRAWL", "hint": "Every bug has 2 unique moves. Drain their HP to zero or knock them off!"},
+	"classic": {"name": "CLASSIC", "hint": "Knock everyone off the arena. Last bug standing wins. Grab power-ups!",
+		"desc": "Push, ram and flip your friends off the arena. The last bug standing wins the round.",
+		"art": "res://art/modes/classic.png"},
+	"pvp": {"name": "PVP BRAWL", "hint": "Every bug has 2 unique moves. Drain their HP to zero or knock them off!",
+		"desc": "Bugs get health bars and two special moves each. Drain their HP or throw them off the edge.",
+		"art": "res://art/modes/pvp.png"},
+	"soccer": {"name": "BUG BALL", "hint": "Red (P1, P3) vs Blue (P2, P4). Push or kick (attack) the ball into the goal. First to 3!",
+		"desc": "Team football on the lawn. Shove the ball with your body or kick it with attack. First team to 3 goals wins.",
+		"art": "res://art/modes/soccer.png", "arenas": ["res://arenas/pitch/pitch.tscn"]},
+	"race": {"name": "SUNFLOWER CLIMB", "hint": "Race up the sunflower stem! Dodge sweeping leaves and rolling seeds. Fall = back to the last flag.",
+		"desc": "Obstacle race up a giant sunflower: sweeping leaves, sliding seeds, holes and a narrow bridge.",
+		"art": "res://art/modes/race.png", "arenas": ["res://arenas/sunflower_climb/sunflower_climb.tscn"]},
+	"raft": {"name": "LILY RAFT", "hint": "TEAM MODE! Walk around the rim, attack = TOOT (pushes the pad the other way). Dodge the thorns and keep the pad balanced!",
+		"desc": "Co-op! Ride one lily pad down a wild river. Toot to steer past thorns, spread out so the pad doesn't tip over.",
+		"art": "res://art/modes/raft.png", "arenas": ["res://arenas/lily_river/lily_river.tscn"]},
 }
 
 ## Матч идёт до стольких побед в раундах.
@@ -483,6 +498,13 @@ func uses_hp() -> bool:
 	return mode == "pvp"
 
 
+## Свои арены режима (пусто — общие ARENAS).
+func mode_arenas() -> Array[String]:
+	var out: Array[String] = []
+	out.assign(MODES[mode].get("arenas", []))
+	return out
+
+
 func mode_title() -> String:
 	return MODES[mode]["name"]
 
@@ -493,10 +515,12 @@ func mode_hint() -> String:
 
 func _pick_arena() -> String:
 	if forced_arena != "":
-		for a in ARENAS:
+		for a in ARENAS + mode_arenas():
 			if forced_arena in a:
 				return a
-	var pool := ARENAS.duplicate()
+	var pool := mode_arenas()
+	if pool.is_empty():
+		pool = ARENAS.duplicate()
 	if pool.size() > 1:
 		pool.erase(current_arena)
 	return pool.pick_random()
