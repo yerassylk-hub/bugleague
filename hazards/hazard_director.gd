@@ -77,7 +77,7 @@ func _process(delta: float) -> void:
 
 func _spawn_later(pos: Vector3, delay: float) -> void:
 	if delay > 0.0:
-		await get_tree().create_timer(delay).timeout
+		await get_tree().create_timer(delay, false).timeout
 	if _active and is_inside_tree():
 		_spawn.rpc("rain", pos, 0.0)
 

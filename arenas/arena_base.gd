@@ -345,16 +345,16 @@ func _start_round() -> void:
 	# Первый раунд матча: сначала показываем, кто какими кнопками играет.
 	if GameManager.rounds_played == 0 and controls_intro > 0.0 and not GameManager.demo_mode:
 		_show_controls.rpc(controls_intro)
-		await get_tree().create_timer(controls_intro).timeout
+		await get_tree().create_timer(controls_intro, false).timeout
 		if not is_inside_tree():
 			return
 	_announce.rpc(map_title, UiStyle.CREAM, false)
-	await get_tree().create_timer(1.3).timeout
+	await get_tree().create_timer(1.3, false).timeout
 	for n in range(countdown_from, 0, -1):
 		if not is_inside_tree():
 			return
 		_announce.rpc(str(n), UiStyle.CREAM, false)
-		await get_tree().create_timer(0.75).timeout
+		await get_tree().create_timer(0.75, false).timeout
 	if not is_inside_tree():
 		return
 	_announce.rpc("FIGHT!", UiStyle.ACCENT, false)
@@ -424,7 +424,7 @@ func _on_knocked_out(pid: int) -> void:
 
 ## Режимы с респауном: выбывший жук через пару секунд появляется снова.
 func _respawn_later(pid: int) -> void:
-	await get_tree().create_timer(1.6).timeout
+	await get_tree().create_timer(1.6, false).timeout
 	if not is_inside_tree() or not _fighting or not GameManager.players.has(pid):
 		return
 	while bugs_root.has_node("Bug%d" % pid):
@@ -507,7 +507,7 @@ func _next_round_later(replay: bool = false) -> void:
 	var wait := restart_delay
 	if replay:
 		wait = replay_delay + replay_wall + 1.2
-	await get_tree().create_timer(wait + (1.5 if GameManager.is_match_over() else 0.0)).timeout
+	await get_tree().create_timer(wait + (1.5 if GameManager.is_match_over() else 0.0), false).timeout
 	if not is_inside_tree():
 		return
 	# Сначала убираем жуков и даём сети разослать их удаление, потом грузим новую арену.
@@ -579,6 +579,30 @@ func _build_mode_props() -> void:
 	pass
 
 
+## Случайная точка для бонуса. Арена с некруглым полем (футбол) задаёт свою.
+func random_pickup_spot() -> Vector3:
+	var a := randf() * TAU
+	return Vector3(cos(a), 0, sin(a)) * sqrt(randf()) * floor_radius * 0.65
+
+
+## Бонус должен быть достижим: на полу, не у самого края и не внутри камешка или капли.
+func pickup_spot_ok(p: Vector3) -> bool:
+	for k in 8:
+		var a := TAU * k / 8.0
+		if not is_on_floor(p + Vector3(cos(a), 0, sin(a)) * 1.2):
+			return false
+	var q := PhysicsShapeQueryParameters3D.new()
+	var sphere := SphereShape3D.new()
+	sphere.radius = 0.8
+	q.shape = sphere
+	q.transform = Transform3D(Basis.IDENTITY, p + Vector3.UP * 0.3)
+	q.collide_with_areas = false
+	for hit: Dictionary in get_world_3d().direct_space_state.intersect_shape(q, 4):
+		if hit["collider"] is StaticBody3D:
+			return false
+	return true
+
+
 func _update_pickups(delta: float) -> void:
 	_pickup_timer -= delta
 	if _pickup_timer <= 0.0:
@@ -587,10 +611,9 @@ func _update_pickups(delta: float) -> void:
 			var kinds: Array[String] = ["speed", "power", "super"]
 			if GameManager.uses_hp():
 				kinds.append_array(["heal", "heal"])
-			for attempt in 12:
-				var a := randf() * TAU
-				var p := Vector3(cos(a), 0, sin(a)) * randf_range(0.0, floor_radius * 0.7)
-				if is_on_floor(p):
+			for attempt in 20:
+				var p := random_pickup_spot()
+				if pickup_spot_ok(p):
 					_pickup_seq += 1
 					_pickup_data[_pickup_seq] = {"kind": kinds.pick_random(), "pos": p}
 					_spawn_pickup.rpc(_pickup_seq, _pickup_data[_pickup_seq]["kind"], p)
@@ -895,7 +918,7 @@ func _started_visual() -> bool:
 func _start_replay_later() -> void:
 	if _rec.size() < 10:
 		return
-	await get_tree().create_timer(replay_delay).timeout
+	await get_tree().create_timer(replay_delay, false).timeout
 	if is_inside_tree():
 		_begin_replay()
 
@@ -994,7 +1017,7 @@ func _debug_replay_shots() -> void:
 			while _replay_t >= 0.0 and is_inside_tree():
 				get_viewport().get_texture().get_image().save_png("%s/r%02d.png" % [arg.get_slice("=", 1), k])
 				k += 1
-				await get_tree().create_timer(0.3).timeout
+				await get_tree().create_timer(0.3, false).timeout
 			get_tree().quit()
 
 

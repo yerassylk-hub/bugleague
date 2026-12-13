@@ -313,7 +313,7 @@ func knock_out() -> void:
 	set_deferred("collision_layer", 0)
 	set_deferred("collision_mask", 0)
 	knocked_out.emit(player_id)
-	get_tree().create_timer(1.5).timeout.connect(queue_free)
+	get_tree().create_timer(1.5, false).timeout.connect(queue_free)
 
 
 ## Основной удар (кнопка атаки). У каждого жука свой — переопределите. Только на сервере.
