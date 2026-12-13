@@ -25,26 +25,27 @@ const ARENAS: Array[String] = [
 	"res://arenas/picnic_plate/picnic_plate.tscn",
 	"res://arenas/frozen_puddle/frozen_puddle.tscn",
 ]
+## Названия арен для выбора карты в меню.
+const ARENA_NAMES: Dictionary = {
+	"res://arenas/leaf_pond/leaf_pond.tscn": "LEAF POND",
+	"res://arenas/stump/stump.tscn": "OLD STUMP",
+	"res://arenas/picnic_plate/picnic_plate.tscn": "PICNIC PLATE",
+	"res://arenas/frozen_puddle/frozen_puddle.tscn": "FROZEN PUDDLE",
+}
 ## Режимы игры: id -> название и подсказка (показываются в меню и в HUD).
-const MODE_IDS: Array[String] = ["classic", "pvp", "soccer", "race", "raft"]
+const MODE_IDS: Array[String] = ["classic", "pvp", "soccer"]
 ## У режима может быть свой список арен ("arenas"), иначе — случайная из ARENAS.
 ## "art" — картинка для экрана выбора режима, "desc" — описание там же.
 const MODES: Dictionary = {
-	"classic": {"name": "CLASSIC", "hint": "Knock everyone off the arena. Last bug standing wins. Grab power-ups!",
+	"classic": {"name": "CLASSIC", "hint": "Knock everyone off. The last bug on the arena wins.",
 		"desc": "Push, ram and flip your friends off the arena. The last bug standing wins the round.",
 		"art": "res://art/modes/classic.png"},
-	"pvp": {"name": "PVP BRAWL", "hint": "Every bug has 2 unique moves. Drain their HP to zero or knock them off!",
+	"pvp": {"name": "PVP BRAWL", "hint": "Health bars on. Drain HP or knock them off.",
 		"desc": "Bugs get health bars and two special moves each. Drain their HP or throw them off the edge.",
 		"art": "res://art/modes/pvp.png"},
-	"soccer": {"name": "BUG BALL", "hint": "Red (P1, P3) vs Blue (P2, P4). Push or kick (attack) the ball into the goal. First to 3!",
+	"soccer": {"name": "BUG BALL", "hint": "P1 + P3 vs P2 + P4. Push the ball into the goal. First to 3.",
 		"desc": "Team football on the lawn. Shove the ball with your body or kick it with attack. First team to 3 goals wins.",
 		"art": "res://art/modes/soccer.png", "arenas": ["res://arenas/pitch/pitch.tscn"]},
-	"race": {"name": "SUNFLOWER CLIMB", "hint": "Race up the sunflower stem! Dodge sweeping leaves and rolling seeds. Fall = back to the last flag.",
-		"desc": "Obstacle race up a giant sunflower: sweeping leaves, sliding seeds, holes and a narrow bridge.",
-		"art": "res://art/modes/race.png", "arenas": ["res://arenas/sunflower_climb/sunflower_climb.tscn"]},
-	"raft": {"name": "LILY RAFT", "hint": "TEAM MODE! Walk around the rim, attack = TOOT (pushes the pad the other way). Dodge the thorns and keep the pad balanced!",
-		"desc": "Co-op! Ride one lily pad down a wild river. Toot to steer past thorns, spread out so the pad doesn't tip over.",
-		"art": "res://art/modes/raft.png", "arenas": ["res://arenas/lily_river/lily_river.tscn"]},
 }
 
 ## Матч идёт до стольких побед в раундах.
@@ -61,6 +62,8 @@ var online: bool = false
 var in_game: bool = false
 ## Жуки дерутся сами (запуск с аргументом --demo).
 var demo_mode: bool = false
+## Выбранная в меню карта ("" — случайная каждый раунд). Только для режимов без своих арен.
+var map_choice: String = ""
 ## player_id (1–4) -> {"peer": id компьютера, "bug": id жука из BugCatalog}
 var players: Dictionary = {}
 ## player_id -> количество побед
@@ -129,7 +132,7 @@ func host_game() -> Error:
 		return err
 	multiplayer.multiplayer_peer = peer
 	online = true
-	players[1] = {"peer": 1, "bug": BugCatalog.IDS[0]}
+	players[1] = {"peer": 1, "bug": BugCatalog.IDS[0], "name": Settings.nickname}
 	lobby_changed.emit()
 	_open_router_port()
 	return OK
@@ -145,7 +148,7 @@ func host_room() -> Error:
 	peer.room_ready.connect(_on_room_ready)
 	multiplayer.multiplayer_peer = peer
 	online = true
-	players[1] = {"peer": 1, "bug": BugCatalog.IDS[0]}
+	players[1] = {"peer": 1, "bug": BugCatalog.IDS[0], "name": Settings.nickname}
 	lobby_changed.emit()
 	return OK
 
@@ -347,11 +350,11 @@ func _broadcast_lobby() -> void:
 	lobby_changed.emit()
 	if online:
 		_sync_lobby.rpc(players)
-		_sync_mode.rpc(mode)
+		_sync_mode.rpc(mode, map_choice)
 
 
 func _on_connected() -> void:
-	_request_join.rpc_id(1)
+	_request_join.rpc_id(1, Settings.nickname)
 
 
 func _on_peer_disconnected(id: int) -> void:
@@ -378,7 +381,7 @@ func _on_failed(message: String) -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _request_join() -> void:
+func _request_join(nick: String = "") -> void:
 	if not multiplayer.is_server():
 		return
 	var sender := multiplayer.get_remote_sender_id()
@@ -387,7 +390,7 @@ func _request_join() -> void:
 		return
 	for pid in range(1, MAX_PLAYERS + 1):
 		if not players.has(pid):
-			players[pid] = {"peer": sender, "bug": BugCatalog.IDS[(pid - 1) % BugCatalog.IDS.size()]}
+			players[pid] = {"peer": sender, "bug": BugCatalog.IDS[(pid - 1) % BugCatalog.IDS.size()], "name": clean_name(nick)}
 			_broadcast_lobby()
 			if _autostart_at > 0 and players.size() >= _autostart_at:
 				start_game()
@@ -490,7 +493,73 @@ func set_mode(id: String) -> void:
 		mode = id
 		lobby_changed.emit()
 		if online and multiplayer.is_server():
-			_sync_mode.rpc(mode)
+			_sync_mode.rpc(mode, map_choice)
+
+
+## Выбрать карту ("" — случайная). Только хост / один ПК.
+func set_map(path: String) -> void:
+	if not is_host() or (path != "" and not ARENA_NAMES.has(path)):
+		return
+	map_choice = path
+	lobby_changed.emit()
+	if online:
+		_sync_mode.rpc(mode, map_choice)
+
+
+func map_title() -> String:
+	return ARENA_NAMES.get(map_choice, "RANDOM")
+
+
+## Можно ли выбрать карту в этом режиме (у футбола, гонки и плота свои арены).
+func map_selectable() -> bool:
+	return mode_arenas().is_empty()
+
+
+## Ник без лишнего: до 12 символов, только буквы, цифры, пробел, _ и -.
+static func clean_name(s: String) -> String:
+	var out := ""
+	for ch in s.strip_edges():
+		if ch.is_valid_identifier() or ch.is_valid_int() or ch in " _-" or ch.unicode_at(0) > 127:
+			out += ch
+		if out.length() >= 12:
+			break
+	return out.strip_edges().to_upper()
+
+
+## Как подписать игрока: ник, BOT или PLAYER N.
+func display_name(pid: int) -> String:
+	if not players.has(pid):
+		return "PLAYER %d" % pid
+	var p: Dictionary = players[pid]
+	if bool(p.get("bot", false)):
+		return "BOT %d" % pid
+	var n: String = p.get("name", "")
+	return n if n != "" else "PLAYER %d" % pid
+
+
+func is_bot(pid: int) -> bool:
+	return players.has(pid) and bool(players[pid].get("bot", false))
+
+
+## Один ПК: слот игрока — человек ("human"), бот ("bot") или пусто ("off").
+func set_local_slot(pid: int, kind: String) -> void:
+	if online:
+		return
+	if kind == "off":
+		players.erase(pid)
+	else:
+		if not players.has(pid):
+			players[pid] = {"peer": 1, "bug": BugCatalog.IDS[(pid - 1) % BugCatalog.IDS.size()]}
+		players[pid]["bot"] = kind == "bot"
+		if kind == "bot":
+			players[pid]["bug"] = BugCatalog.IDS.pick_random()
+	lobby_changed.emit()
+
+
+func local_slot(pid: int) -> String:
+	if not players.has(pid):
+		return "off"
+	return "bot" if is_bot(pid) else "human"
 
 
 ## В режиме PVP у жуков есть здоровье и удары отнимают HP.
@@ -519,6 +588,8 @@ func _pick_arena() -> String:
 			if forced_arena in a:
 				return a
 	var pool := mode_arenas()
+	if pool.is_empty() and map_choice != "":
+		return map_choice
 	if pool.is_empty():
 		pool = ARENAS.duplicate()
 	if pool.size() > 1:
@@ -544,8 +615,9 @@ func _load_arena(path: String, mode_id: String) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
-func _sync_mode(id: String) -> void:
+func _sync_mode(id: String, map: String = "") -> void:
 	mode = id
+	map_choice = map
 	lobby_changed.emit()
 
 
@@ -587,7 +659,7 @@ func _sync_scores(s: Dictionary) -> void:
 # --- Запуск из командной строки (для тестов) --------------------------------------
 # Godot --path . -- --local[=N] | --host | --join=IP | --host-room[=КОД] | --join-room=КОД
 #   [--relay=ws://...] [--demo] [--autostart=N] [--shot=файл.png@сек]
-#   [--mode=classic|pvp] [--map=stump] [--bugs=ladybug,bumblebee,...] [--wins=N]
+#   [--bots=2,3] [--mode=classic|pvp|soccer] [--map=stump] [--bugs=ladybug,bumblebee,...] [--wins=N]
 
 func _handle_cmdline() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -612,6 +684,11 @@ func _handle_cmdline() -> void:
 	for a in args:
 		if a.begins_with("--local"):
 			setup_local(a.get_slice("=", 1).to_int() if "=" in a else 2)
+			for b: String in args:
+				if b.begins_with("--bots="):  # --bots=2,3 — эти игроки боты
+					for n in b.get_slice("=", 1).split(","):
+						if players.has(n.to_int()):
+							players[n.to_int()]["bot"] = true
 			start_game()
 		elif a == "--host":
 			host_game()

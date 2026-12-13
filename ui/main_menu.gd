@@ -20,13 +20,25 @@ var _cam_base: Vector3
 var _cam_target: Vector3 = Vector3(0, 0.95, 0)
 
 # 3D
-var _stands: Array[Node3D] = []
-var _stand_bug: Array[String] = ["", ""]
-var _stand_slot: Array[int] = [1, 2]
-var _cycle: Array[float] = [5.0, 7.5]
-var _cycle_index: int = 0
-var _sparring: Array[BaseBug] = []
-var _spar_timer: float = 1.0
+const HERO_POS: Vector3 = Vector3(-1.9, -0.15, 1.2)
+var _stands: Array[Node3D] = []  ## один пенёк слева: твой жук в лобби, победитель после матча
+var _stand_bug: Array[String] = [""]
+var _stand_slot: Array[int] = [1]
+## Амбассадор: большой жук слева на главном экране (случайный при каждом входе в меню).
+var _ambassador: String = ""
+var _hero_turn: float = 0.0
+var _hero_name: Label
+var _hero_role: PanelContainer
+var _hero_hover: bool = false
+var _drag_from: Vector2 = Vector2(-1, -1)
+var _dragging: bool = false
+var _poke_cd: float = 0.0
+var _cam_yaw: float = 0.0
+var _slot_buttons: Dictionary = {}  ## pid -> Button (HUMAN / BOT / OFF)
+var _slot_labels: Dictionary = {}
+var _map_labels: Array[Label] = []
+var _map_rows: Array[Control] = []
+var _name_edit: LineEdit
 var _bulbs: Array[MeshInstance3D] = []
 var _emblem: MenuIcon
 var _gear: MenuIcon
@@ -36,7 +48,6 @@ var _pages: Dictionary = {}
 var _status: Label
 var _status_box: PanelContainer
 var _code_edit: LineEdit
-var _players_label: Label
 var _mode_labels: Array[Label] = []
 var _mode_hints: Array[Label] = []
 var _mode_arrows: Array[Button] = []
@@ -61,9 +72,12 @@ var _results: Control
 var _modes: Control  ## экран выбора режима
 var _mode_cards: Dictionary = {}  ## mode_id -> Button
 var _center: Control
+var _panel_style: StyleBox
+var _home_style: StyleBox
 
 
 func _ready() -> void:
+	_ambassador = BugCatalog.IDS.pick_random()
 	_build_world()
 	_build_ui()
 	GameManager.lobby_changed.connect(_refresh)
@@ -84,7 +98,9 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_t += delta
-	_cam.position = _cam_base + Vector3(sin(_t * 0.13) * 0.3, sin(_t * 0.21) * 0.08, 0)
+	# Камера медленно облетает арену заставки.
+	_cam_yaw = sin(_t * 0.09) * 0.06
+	_cam.position = _cam_target + (_cam_base - _cam_target).rotated(Vector3.UP, _cam_yaw) + Vector3(0, sin(_t * 0.21) * 0.08, 0)
 	_cam.look_at(_cam_target)
 	_emblem.rotation = sin(_t * 1.3) * 0.05
 	_emblem.spin = _t
@@ -94,10 +110,35 @@ func _process(delta: float) -> void:
 		var k := 0.75 + 0.25 * sin(_t * 2.0 + i * 1.7)
 		_bulbs[i].scale = Vector3.ONE * k
 	_animate_stands(delta)
-	_animate_sparring(delta)
+	_poke_cd = maxf(_poke_cd - delta, 0.0)
+	var hover := _hero_hit(get_viewport().get_mouse_position())
+	if hover != _hero_hover:
+		_hero_hover = hover
+		Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if hover else Input.CURSOR_ARROW)
+		if hover:
+			_hero_poke(false)
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	# Амбассадор: наведение — подпрыгивает, клик — радуется, перетаскивание — крутится.
+	var mb := event as InputEventMouseButton
+	if mb != null and mb.button_index == MOUSE_BUTTON_LEFT:
+		if mb.pressed and _hero_hit(mb.position):
+			_drag_from = mb.position
+			_dragging = false
+			get_viewport().set_input_as_handled()
+		elif not mb.pressed and _drag_from.x >= 0.0:
+			if not _dragging:
+				_hero_poke(true)
+			_drag_from = Vector2(-1, -1)
+		return
+	var mm := event as InputEventMouseMotion
+	if mm != null and _drag_from.x >= 0.0:
+		if mm.position.distance_to(_drag_from) > 8.0:
+			_dragging = true
+		if _dragging:
+			_hero_turn += mm.relative.x * 0.012
+		return
 	if not event.is_action_pressed("ui_cancel"):
 		return
 	if _modes.visible:
@@ -134,7 +175,7 @@ func _debug_cmdline() -> void:
 func _go(page: String) -> void:
 	_page = page
 	_set_status("")
-	if page == "local" and GameManager.players.size() < 2:
+	if page == "local" and (GameManager.online or GameManager.players.size() < 2):
 		GameManager.setup_local(2)
 	_refresh()
 
@@ -172,8 +213,25 @@ func _on_leave() -> void:
 	_go("home")
 
 
-func _on_players(step: int) -> void:
-	GameManager.set_local_count(clampi(GameManager.players.size() + step, 2, 4))
+## Слот по кругу: PLAYER → BOT → пусто. Нужен хотя бы один живой игрок и минимум двое всего.
+func _on_slot(pid: int) -> void:
+	var order := ["human", "bot", "off"]
+	var kind: String = order[(order.find(GameManager.local_slot(pid)) + 1) % 3]
+	var humans := 0
+	for p: int in GameManager.players:
+		if p != pid and not GameManager.is_bot(p):
+			humans += 1
+	if kind != "human" and humans == 0:
+		kind = "human"  # последнего живого игрока не убрать
+	if kind == "off" and GameManager.players.size() <= 2:
+		kind = "human"
+	GameManager.set_local_slot(pid, kind)
+
+
+func _on_map(step: int) -> void:
+	var opts: Array[String] = [""]
+	opts.append_array(GameManager.ARENAS)
+	GameManager.set_map(opts[posmod(opts.find(GameManager.map_choice) + step, opts.size())])
 
 
 func _on_mode(step: int) -> void:
@@ -211,9 +269,20 @@ func _refresh() -> void:
 		_page = "lobby"
 	for p: String in _pages:
 		(_pages[p] as Control).visible = p == _page
+	# На главной кнопки висят прямо над сценой, без тёмной подложки.
+	_center.add_theme_stylebox_override("panel", _home_style if _page == "home" else _panel_style)
 	var host := GameManager.online and multiplayer.is_server()
 	var me := GameManager.my_player_id()
-	_players_label.text = str(maxi(GameManager.players.size(), 2))
+	for pid: int in _slot_buttons:
+		var kind := GameManager.local_slot(pid)
+		var b: Button = _slot_buttons[pid]
+		b.text = {"human": "PLAYER", "bot": "BOT", "off": "OFF"}[kind]
+		UiStyle.recolor(b, {"human": GameManager.player_color(pid), "bot": UiStyle.SLATE, "off": UiStyle.STONE}[kind])
+		(_slot_labels[pid] as Label).modulate.a = 1.0 if kind == "human" else 0.35
+	for l in _map_labels:
+		l.text = GameManager.map_title()
+	for r in _map_rows:
+		r.visible = GameManager.map_selectable()
 	for l in _mode_labels:
 		l.text = GameManager.mode_title()
 	for l in _mode_hints:
@@ -221,9 +290,7 @@ func _refresh() -> void:
 	for b in _mode_arrows:
 		b.visible = _page == "local" or host
 	_card.visible = _page == "lobby" and me > 0 and not _results.visible
-	# В лобби левый пенёк приподнимается, чтобы жук стоял над карточкой характеристик.
-	var lift := _page == "lobby" and me > 0
-	_stands[0].create_tween().tween_property(_stands[0], "position", STAND_POS[0] + (Vector3(0.2, 1.75, -1.2) if lift else Vector3.ZERO), 0.4).set_trans(Tween.TRANS_CUBIC)
+	_hero_name.get_parent().visible = not _card.visible and not _results.visible
 	if _page == "lobby":
 		_refresh_lobby(host, me)
 	_update_stands()
@@ -276,7 +343,9 @@ func _player_row(pid: int, me: int) -> Control:
 	h.add_child(UiStyle.pill(GameManager.player_color(pid) if has else Color(UiStyle.STONE, 0.7), "P%d" % pid, 18))
 	var who := "OPEN SLOT"
 	if has:
-		who = "YOU" if pid == me else ("HOST" if int(GameManager.players[pid]["peer"]) == 1 else "PLAYER %d" % pid)
+		who = GameManager.display_name(pid)
+		if pid == me:
+			who += "  (YOU)"
 	var name_l := UiStyle.label(who, 22, UiStyle.CREAM if has else UiStyle.MUTED)
 	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -324,7 +393,7 @@ func _local_ip() -> String:
 
 # --- Жуки на пеньках ----------------------------------------------------------------
 
-## Что стоит на пеньках: в лобби слева — твой жук, после матча — победитель, иначе жуки по очереди.
+## Пенёк слева: в лобби — твой жук, после матча — победитель.
 func _update_stands() -> void:
 	var me := GameManager.my_player_id()
 	if _results.visible:
@@ -334,25 +403,53 @@ func _update_stands() -> void:
 			_put_bug(0, players[w]["bug"], w)
 	elif _page == "lobby" and me > 0:
 		_put_bug(0, _preview_id if _preview_id != "" else GameManager.players[me]["bug"], me)
+	else:
+		_put_bug(0, _ambassador, 1)
 
 
-func _animate_stands(delta: float) -> void:
-	var fixed_left := _results.visible or (_page == "lobby" and GameManager.my_player_id() > 0)
-	for i in 2:
-		_cycle[i] -= delta
-		if _cycle[i] <= 0.0 and not (i == 0 and fixed_left):
-			_cycle[i] = 6.0
-			_cycle_index += 1
-			var id: String = BugCatalog.IDS[(_cycle_index * 4 + i * 5) % BugCatalog.IDS.size()]
-			if id == _stand_bug[1 - i]:
-				id = BugCatalog.next(id, 1)
-			_put_bug(i, id, 1 + (_cycle_index + i) % 4)
-		for c in _stands[i].get_children():
-			var b := c as BaseBug
-			if b != null:
-				b.facing_yaw = (-0.5 if i == 0 else 0.5) + sin(_t * 0.7 + i * 1.7) * 0.45
-				if fmod(_t + i * 1.6, 3.2) < delta:
-					b.model.play("victory" if fixed_left and i == 0 and _results.visible else ["attack", "ability"].pick_random())
+func _animate_stands(_delta: float) -> void:
+	for c in _stands[0].get_children():
+		var b := c as BaseBug
+		if b != null:
+			b.facing_yaw = 0.45 + sin(_t * 0.5) * 0.25 + _hero_turn
+			if fmod(_t, 3.6) < get_process_delta_time():
+				b.model.play("victory" if _results.visible else ["attack", "ability", "victory"].pick_random())
+
+
+## Курсор над жуком-амбассадором? (меряем на экране вокруг его тела)
+func _hero_hit(pos: Vector2) -> bool:
+	if not _stands[0].visible or _picker.visible or _settings.visible or _modes.visible or _results.visible:
+		return false
+	var c := _cam.unproject_position(_stands[0].global_position + Vector3.UP * 1.3)
+	return pos.distance_to(c) < 280.0
+
+
+func _hero_bug() -> BaseBug:
+	for c in _stands[0].get_children():
+		if c is BaseBug:
+			return c
+	return null
+
+
+## Милая реакция: при наведении — короткий прыжок и взгляд в камеру, при клике — прыжок с искрами.
+func _hero_poke(click: bool) -> void:
+	var b := _hero_bug()
+	if b == null or b.model == null or (_poke_cd > 0.0 and not click):
+		return
+	_poke_cd = 0.5
+	var top := b.global_position + Vector3.UP * 1.6
+	if click:
+		b.model.hop_to(1.2, 0.18, 0.34)
+		b.model.play("victory")
+		Fx.burst(self, top, Color(1.0, 0.55, 0.72), 16, 3.6, 0.32, true, -3.0, 0.9)
+		Fx.burst(self, top, Color(1.0, 0.9, 0.5), 10, 2.6, 0.22, true, -2.0, 0.7)
+		Fx.ring(self, b.global_position + Vector3.UP * 0.1, Color(b.player_color(), 0.8), 2.2, 0.4)
+		Sound.play("victory", -8.0, 1.25)
+		_hero_turn = lerpf(_hero_turn, 0.0, 0.6)
+	else:
+		b.model.hop_to(0.45, 0.1, 0.2)
+		Fx.burst(self, top, Color(1.0, 0.95, 0.7), 6, 2.0, 0.2, true, -2.0, 0.5)
+		Sound.play("ui_hover", -4.0, 1.3)
 
 
 func _put_bug(stand: int, bug_id: String, slot: int) -> void:
@@ -370,26 +467,9 @@ func _put_bug(stand: int, bug_id: String, slot: int) -> void:
 	bug.position.y = 0.12
 	bug.model.scale = Vector3.ONE * 1.3
 	bug.model.play("spawn")
-
-
-func _animate_sparring(delta: float) -> void:
-	if _sparring.size() < 2:
-		return
-	_spar_timer -= delta
-	var a := _sparring[0]
-	var b := _sparring[1]
-	var dir := b.position - a.position
-	a.facing_yaw = atan2(dir.x, dir.z)
-	b.facing_yaw = atan2(-dir.x, -dir.z)
-	var mid := Vector3(0, 0, 0)
-	a.position = a.position.lerp(mid + Vector3(-0.75 + sin(_t * 1.3) * 0.25, 0, sin(_t * 0.9) * 0.4), delta * 2.0)
-	b.position = b.position.lerp(mid + Vector3(0.75 + sin(_t * 1.1) * 0.25, 0, -sin(_t * 0.9) * 0.4), delta * 2.0)
-	if _spar_timer <= 0.0:
-		_spar_timer = randf_range(0.8, 1.6)
-		var attacker := a if randf() < 0.5 else b
-		var victim := b if attacker == a else a
-		attacker.model.play("attack")
-		victim.model.play("hit", victim.position - attacker.position)
+	if _hero_name != null:
+		_hero_name.text = BugCatalog.display_name(bug_id).to_upper()
+		(_hero_role.get_node("Text") as Label).text = BugCatalog.role(bug_id)
 
 
 # --- Окна: выбор жука, настройки, итоги ----------------------------------------------------
@@ -443,7 +523,7 @@ func _show_results() -> void:
 	var title_text := "DRAW!"
 	var title_color := UiStyle.CREAM
 	if winner > 0:
-		title_text = "YOU WIN!" if GameManager.online and winner == me else "PLAYER %d WINS!" % winner
+		title_text = "YOU WIN!" if GameManager.online and winner == me else "%s WINS!" % GameManager.display_name(winner)
 		title_color = GameManager.player_color(winner)
 	var title := UiStyle.title(title_text, 76, title_color)
 	title.label_settings.font = _logo_font()
@@ -540,7 +620,8 @@ func _build_world() -> void:
 	_cam = Camera3D.new()
 	_cam.fov = 40.0
 	add_child(_cam)
-	_cam_base = Vector3(0, 2.5, 10.0)
+	_cam_target = HERO_POS + Vector3(1.75, 1.3, 0)
+	_cam_base = _cam_target + Vector3(0, 1.3, 6.2)
 	_cam.position = _cam_base
 	_cam.look_at(_cam_target)
 
@@ -587,15 +668,15 @@ func _build_world() -> void:
 	for i in 6:
 		Decor.pebble(self, Vector3(rng.randf_range(-16, 16), -0.3, rng.randf_range(-20, -7)), rng.randf_range(0.35, 0.8),
 			Color.from_hsv(rng.randf_range(0.05, 0.12), 0.15, rng.randf_range(0.6, 0.85)))
-	_jar_lid_arena(Vector3(-6.2, -0.3, -12.5))
 	_fairy_lights(Vector3(-20, 8.0, -15), Vector3(20, 8.0, -15), 3.0, 34)
 	_fireflies()
 	WindFx.add_to(self, Vector3(34.0, 5.0, 18.0), Vector3(0, 2.6, -5.0))
 
-	# Пеньки-подставки для жуков.
-	for i in 2:
+	# Пенёк-подставка слева: твой жук в лобби, победитель после матча.
+	for i in 1:
 		var stand := Node3D.new()
-		stand.position = STAND_POS[i]
+		stand.position = HERO_POS
+		stand.scale = Vector3.ONE * 1.6
 		add_child(stand)
 		var stump := CylinderMesh.new()
 		stump.top_radius = 1.25
@@ -621,8 +702,6 @@ func _build_world() -> void:
 		glow.position = Vector3(0, 2.2, 1.2)
 		stand.add_child(glow)
 		_stands.append(stand)
-	_put_bug(0, BugCatalog.IDS[0], 1)
-	_put_bug(1, BugCatalog.IDS[5], 2)
 
 
 func _flower_pot(pos: Vector3, s: float, petals: Array) -> void:
@@ -700,32 +779,6 @@ func _bottle_cap(pos: Vector3, r: float, color: Color, tilt: float) -> void:
 	disc.bottom_radius = r * 0.7
 	disc.height = 0.02
 	Decor.mesh(n, disc, Color(1, 0.97, 0.9), Vector3(0, r * 0.41, 0), Vector3.ONE, Vector3.ZERO, 0.2, false)
-
-
-## Мини-арена на заднем плане: крышка от банки, на которой два жука устраивают спарринг.
-func _jar_lid_arena(pos: Vector3) -> void:
-	var lid := Node3D.new()
-	lid.position = pos
-	add_child(lid)
-	var disc := CylinderMesh.new()
-	disc.top_radius = 2.6
-	disc.bottom_radius = 2.7
-	disc.height = 0.35
-	disc.radial_segments = 48
-	Decor.mesh(lid, disc, Color(0.95, 0.75, 0.35), Vector3(0, 0.17, 0), Vector3.ONE, Vector3.ZERO, 0.9)
-	var inner := CylinderMesh.new()
-	inner.top_radius = 2.3
-	inner.bottom_radius = 2.3
-	inner.height = 0.02
-	inner.radial_segments = 48
-	Decor.mesh(lid, inner, Color(0.98, 0.85, 0.5), Vector3(0, 0.36, 0), Vector3.ONE, Vector3.ZERO, 0.9, false)
-	for i in 2:
-		var bug: BaseBug = BugCatalog.scene(BugCatalog.IDS[[7, 2][i]]).instantiate()
-		bug.showcase = true
-		bug.player_id = 3 + i
-		lid.add_child(bug)
-		bug.position = Vector3(-0.8 if i == 0 else 0.8, 0.36, 0)
-		_sparring.append(bug)
 
 
 func _fairy_lights(from: Vector3, to: Vector3, sag: float, count: int) -> void:
@@ -819,6 +872,7 @@ func _build_ui() -> void:
 	root.add_child(shade)
 
 	_build_logo(root)
+	_build_hero_plate(root)
 	_build_center(root)
 	_build_card(root)
 	_build_settings_button(root)
@@ -829,17 +883,36 @@ func _build_ui() -> void:
 	_modes = _build_modes(root)
 
 
+## Имя и роль жука-амбассадора: слева снизу, под ним.
+func _build_hero_plate(root: Control) -> void:
+	var box := VBoxContainer.new()
+	box.anchor_top = 1.0
+	box.anchor_bottom = 1.0
+	box.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	box.offset_left = 64
+	box.offset_bottom = -52
+	box.add_theme_constant_override("separation", 6)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(box)
+	_hero_role = UiStyle.pill(UiStyle.ACCENT, "", 20, UiStyle.INK)
+	_hero_role.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	box.add_child(_hero_role)
+	_hero_name = UiStyle.title("", 64, UiStyle.CREAM)
+	_hero_name.label_settings.font = _logo_font()
+	_hero_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	box.add_child(_hero_name)
+
+
 func _build_logo(root: Control) -> void:
 	var logo := HBoxContainer.new()
-	logo.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	logo.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	logo.offset_top = 34
-	logo.alignment = BoxContainer.ALIGNMENT_CENTER
+	logo.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	logo.offset_left = 40
+	logo.offset_top = 28
 	logo.add_theme_constant_override("separation", 18)
 	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(logo)
 	_emblem = MenuIcon.new("emblem")
-	_emblem.custom_minimum_size = Vector2(170, 170)
+	_emblem.custom_minimum_size = Vector2(124, 124)
 	_emblem.resized.connect(func() -> void: _emblem.pivot_offset = _emblem.size / 2.0)
 	logo.add_child(_emblem)
 	var words := VBoxContainer.new()
@@ -850,14 +923,11 @@ func _build_logo(root: Control) -> void:
 	line.add_theme_constant_override("separation", 22)
 	words.add_child(line)
 	for part: Array in [["BUG", UiStyle.ACCENT], ["LEAGUE", UiStyle.CREAM]]:
-		var l := UiStyle.title(part[0], 124, part[1])
+		var l := UiStyle.title(part[0], 92, part[1])
 		l.label_settings.font = _logo_font()
-		l.label_settings.outline_size = 26
-		l.label_settings.shadow_offset = Vector2(0, 12)
+		l.label_settings.outline_size = 20
+		l.label_settings.shadow_offset = Vector2(0, 9)
 		line.add_child(l)
-	var sub := UiStyle.pill(Color(UiStyle.INK, 0.85), "★  BACKYARD ARENA BRAWL  ★", 20, UiStyle.CREAM)
-	sub.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	words.add_child(sub)
 
 
 func _build_center(root: Control) -> void:
@@ -868,11 +938,18 @@ func _build_center(root: Control) -> void:
 	ps.content_margin_top = 28
 	ps.content_margin_bottom = 28
 	panel.add_theme_stylebox_override("panel", ps)
-	panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	panel.offset_left = -340
-	panel.offset_right = 340
-	panel.offset_top = 300
+	_panel_style = ps
+	_home_style = StyleBoxEmpty.new()
+	# Кнопки справа снизу, как в лобби мобильных игр: середина экрана — для драки жуков.
+	panel.anchor_left = 1.0
+	panel.anchor_right = 1.0
+	panel.anchor_top = 1.0
+	panel.anchor_bottom = 1.0
+	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	panel.offset_left = -56 - 640
+	panel.offset_right = -56
+	panel.offset_bottom = -48
 	root.add_child(panel)
 	_center = panel
 	var col := VBoxContainer.new()
@@ -881,10 +958,12 @@ func _build_center(root: Control) -> void:
 
 	# --- Главная.
 	var home := _page_box(col, "home")
-	var online_btn := _big_button("PLAY ONLINE", "with friends anywhere · room PIN", UiStyle.ACCENT)
+	var online_btn := _big_button("PLAY ONLINE", "", UiStyle.ACCENT)
 	online_btn.pressed.connect(_go.bind("online"))
 	home.add_child(online_btn)
-	var local_btn := _big_button("PLAY ON ONE DEVICE", "2–4 players · keyboard & gamepads", UiStyle.SLATE)
+	online_btn.custom_minimum_size.y = 136
+	var local_btn := _big_button("PLAY OFFLINE", "", UiStyle.SLATE)
+	local_btn.custom_minimum_size.y = 136
 	local_btn.pressed.connect(_go.bind("local"))
 	home.add_child(local_btn)
 	var row := _row(home)
@@ -897,16 +976,37 @@ func _build_center(root: Control) -> void:
 	quit.pressed.connect(func() -> void: get_tree().quit())
 	quit.visible = not OS.has_feature("web")  # в браузере выйти нельзя
 	row.add_child(quit)
-	home.add_child(UiStyle.label("%d BUGS  ·  %d ARENAS  ·  %d MODES  ·  FIRST TO %d WINS" % [
-		BugCatalog.IDS.size(), GameManager.ARENAS.size(), GameManager.MODE_IDS.size(), GameManager.wins_to_win], 17, UiStyle.MUTED))
 
 	# --- Онлайн: создать комнату или войти по PIN.
 	var online := _page_box(col, "online")
 	online.add_child(_header("PLAY ONLINE"))
-	var create := _big_button("CREATE ROOM", "get a PIN and send it to friends", UiStyle.ACCENT)
+	var nrow := _row(online)
+	nrow.add_child(UiStyle.label("NAME", 22, UiStyle.MUTED))
+	_name_edit = LineEdit.new()
+	_name_edit.placeholder_text = "YOUR NAME"
+	_name_edit.text = Settings.nickname
+	_name_edit.max_length = 12
+	_name_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_name_edit.custom_minimum_size.y = 60
+	_name_edit.add_theme_font_override("font", _logo_font())
+	_name_edit.add_theme_font_size_override("font_size", 30)
+	_name_edit.add_theme_stylebox_override("normal", UiStyle.box(Color(UiStyle.CREAM, 0.95), 16, 0))
+	_name_edit.add_theme_stylebox_override("focus", UiStyle.box(Color(1, 1, 1), 16, 0))
+	_name_edit.add_theme_color_override("font_color", UiStyle.INK)
+	_name_edit.add_theme_color_override("font_placeholder_color", Color(UiStyle.INK, 0.35))
+	_name_edit.add_theme_color_override("caret_color", UiStyle.INK)
+	_name_edit.text_changed.connect(func(t: String) -> void:
+		var col_pos := _name_edit.caret_column
+		_name_edit.text = t.to_upper()
+		_name_edit.caret_column = col_pos
+		Settings.nickname = GameManager.clean_name(t)
+		Settings.save())
+	nrow.add_child(_name_edit)
+	var create := _big_button("CREATE ROOM", "", UiStyle.ACCENT)
 	create.pressed.connect(_on_create_room)
 	online.add_child(create)
-	online.add_child(UiStyle.label("—  OR JOIN A FRIEND  —", 18, UiStyle.MUTED))
+	online.add_child(UiStyle.label("OR JOIN", 18, UiStyle.MUTED))
 	var join_row := _row(online)
 	_code_edit = LineEdit.new()
 	_code_edit.placeholder_text = "ENTER PIN"
@@ -944,23 +1044,28 @@ func _build_center(root: Control) -> void:
 	lan.visible = not OS.has_feature("web")  # в браузере нет соединений по IP
 	orow.add_child(lan)
 
-	# --- Один компьютер: игроки и режим.
+	# --- Оффлайн: 4 слота (игрок на этом устройстве / бот / пусто), режим и карта.
 	var local := _page_box(col, "local")
-	local.add_child(_header("ONE DEVICE"))
-	var prow := _option_row(local, "PLAYERS")
-	var minus := UiStyle.round_button("‹", UiStyle.SLATE, 28)
-	minus.pressed.connect(_on_players.bind(-1))
-	_players_label = UiStyle.label("2", 40, UiStyle.CREAM)
-	_players_label.label_settings.font = _logo_font()
-	_players_label.custom_minimum_size.x = 260
-	var plus := UiStyle.round_button("›", UiStyle.SLATE, 28)
-	plus.pressed.connect(_on_players.bind(1))
-	prow.add_child(minus)
-	prow.add_child(_players_label)
-	prow.add_child(plus)
+	local.add_theme_constant_override("separation", 12)
+	local.add_child(_header("OFFLINE"))
+	var keys := ["WASD  ·  SPACE  ·  L-SHIFT", "ARROWS  ·  ENTER  ·  R-SHIFT", "GAMEPAD 1", "GAMEPAD 2"]
+	if TouchControls.enabled:
+		keys = ["LEFT HALF OF SCREEN", "RIGHT HALF OF SCREEN", "GAMEPAD 1", "GAMEPAD 2"]
+	for pid in range(1, GameManager.MAX_PLAYERS + 1):
+		var srow := _row(local)
+		srow.add_child(UiStyle.pill(GameManager.player_color(pid), "P%d" % pid, 20))
+		var kl := UiStyle.label(keys[pid - 1], 17, UiStyle.MUTED)
+		kl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		kl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		srow.add_child(kl)
+		var sb := UiStyle.button("PLAYER", UiStyle.STONE, 22)
+		sb.custom_minimum_size = Vector2(170, 52)
+		sb.pressed.connect(_on_slot.bind(pid))
+		srow.add_child(sb)
+		_slot_buttons[pid] = sb
+		_slot_labels[pid] = kl
 	_mode_selector(local)
-	local.add_child(UiStyle.label("TOUCH: LEFT THUMB MOVES · RIGHT BUTTONS HIT AND SUPER" if TouchControls.enabled
-		else "P1: WASD · SPACE · L-SHIFT      P2: ARROWS · ENTER · R-SHIFT\nP3–P4: GAMEPADS", 16, UiStyle.MUTED))
+	_map_selector(local)
 	var lrow := _row(local)
 	var lback := UiStyle.button("BACK", UiStyle.STONE, 24)
 	lback.pressed.connect(_go.bind("home"))
@@ -986,6 +1091,7 @@ func _build_center(root: Control) -> void:
 	_lobby_rows.add_theme_constant_override("separation", 6)
 	lobby.add_child(_lobby_rows)
 	_mode_selector(lobby)
+	_map_selector(lobby)
 	var brow := _row(lobby)
 	var leave := UiStyle.button("LEAVE", UiStyle.STONE, 24)
 	leave.pressed.connect(_on_leave)
@@ -1378,9 +1484,10 @@ func _big_button(text: String, sub: String, color: Color) -> Button:
 	t.label_settings.font = _logo_font()
 	t.label_settings.shadow_color = Color(0, 0, 0, 0.15)
 	v.add_child(t)
-	var s := UiStyle.label(sub, 17, Color(text_color, 0.75))
-	s.label_settings.shadow_color = Color(0, 0, 0, 0)
-	v.add_child(s)
+	if sub != "":
+		var s := UiStyle.label(sub, 17, Color(text_color, 0.75))
+		s.label_settings.shadow_color = Color(0, 0, 0, 0)
+		v.add_child(s)
 	return b
 
 
@@ -1409,6 +1516,27 @@ func _mode_selector(parent: Control) -> void:
 	_mode_labels.append(label)
 	_mode_hints.append(hint)
 	_mode_arrows.append(change)
+
+
+func _map_selector(parent: Control) -> void:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	parent.add_child(box)
+	var h := _option_row(box, "MAP")
+	var prev := UiStyle.round_button("‹", UiStyle.SLATE, 26)
+	prev.pressed.connect(_on_map.bind(-1))
+	var label := UiStyle.label("", 30, UiStyle.CREAM)
+	label.label_settings.font = _logo_font()
+	label.custom_minimum_size.x = 300
+	var next := UiStyle.round_button("›", UiStyle.SLATE, 26)
+	next.pressed.connect(_on_map.bind(1))
+	h.add_child(prev)
+	h.add_child(label)
+	h.add_child(next)
+	_map_labels.append(label)
+	_map_rows.append(box)
+	_mode_arrows.append(prev)
+	_mode_arrows.append(next)
 
 
 # --- Экран выбора режима: карточки с картинкой, названием и описанием ---------------------

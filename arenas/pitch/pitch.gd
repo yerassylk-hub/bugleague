@@ -8,7 +8,7 @@ extends ArenaBase
 @export var goal_half: float = 1.8
 @export var goal_depth: float = 1.6
 @export var goals_to_win: int = 3
-@export var kick_power: float = 5.5
+@export var kick_power: float = 2.4
 ## Насколько далеко (от края тела) жук достаёт до мяча ногой.
 @export var kick_reach: float = 0.9
 
@@ -79,7 +79,7 @@ func on_bug_attacked(bug: BaseBug) -> void:
 		return
 	var dir := (to_ball.normalized() * 0.6 + facing * 0.4).normalized()
 	var run := maxf(bug.linear_velocity.dot(facing), 0.0)
-	ball.apply_central_impulse(dir * (kick_power + run * 0.35))
+	ball.apply_central_impulse(dir * (kick_power + run * 0.12))
 
 
 func rules_tick(_delta: float) -> void:
@@ -110,8 +110,46 @@ func _on_goal(team: int) -> void:
 	await get_tree().create_timer(1.4).timeout
 	if not is_inside_tree():
 		return
+	_kickoff()
+
+
+## После гола: мяч в центр, все жуки на свои места, отсчёт 3-2-1 и разводка. Таймер стоит.
+func _kickoff() -> void:
+	var time_keep := _time_left
+	_set_controls(false)
 	ball.reset(Vector3.ZERO)
+	for pid: int in GameManager.players:
+		var b := bugs_root.get_node_or_null("Bug%d" % pid) as BaseBug
+		var p := kickoff_point(pid)
+		if b != null and not b.is_out:
+			b.teleport(p)
+		elif b == null:
+			_spawn_player(pid, p)
+	await get_tree().create_timer(0.6).timeout
+	for n in range(countdown_from, 0, -1):
+		if not is_inside_tree():
+			return
+		_time_left = time_keep
+		announce(str(n), UiStyle.CREAM, false)
+		await get_tree().create_timer(0.75).timeout
+	if not is_inside_tree():
+		return
+	_time_left = time_keep
+	ball.reset(Vector3.ZERO)
+	announce("GO!", UiStyle.ACCENT, false)
+	_set_controls(true)
 	_scoring = false
+
+
+## Исходное место игрока: та же точка появления, что и в начале раунда.
+func kickoff_point(pid: int) -> Vector3:
+	var points := get_tree().get_nodes_in_group("spawn_points")
+	var ids: Array = GameManager.players.keys()
+	ids.sort()
+	var i := ids.find(pid)
+	if points.is_empty() or i < 0:
+		return respawn_point(pid)
+	return (points[i % points.size()] as Node3D).global_position
 
 
 func _team_wins(team: int) -> void:

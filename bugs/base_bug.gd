@@ -94,6 +94,7 @@ var rim_center: Vector3 = Vector3.ZERO
 var showcase: bool = false
 ## Скорость для анимации лапок у «призрака» в повторе (там физики нет).
 var replay_velocity: Vector3 = Vector3.ZERO
+var _teleport_to: Variant = null
 var model: BugModel
 ## Рисовать ли стандартный «взмах» при атаке (стрелкам и рывкам он не нужен).
 var attack_swoosh: bool = true
@@ -224,6 +225,21 @@ func push(direction: Vector3, force: float) -> void:
 	hits_taken += force
 	if GameManager.uses_hp():
 		take_damage(dmg_force * damage_per_impulse * (flipped_damage_mult if was_flipped else 1.0))
+
+
+## Мгновенно перенести жука (только сервер): разводка после гола и т. п. Скорость обнуляется.
+func teleport(pos: Vector3) -> void:
+	_teleport_to = pos
+
+
+func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	if _teleport_to != null:
+		var t := state.transform
+		t.origin = _teleport_to
+		state.transform = t
+		state.linear_velocity = Vector3.ZERO
+		facing_yaw = atan2(-t.origin.x, -t.origin.z)
+		_teleport_to = null
 
 
 ## Отнять здоровье (режим PVP, только на сервере). На нуле — жук вылетает со звёздочками.
@@ -454,6 +470,8 @@ func _gather_input() -> Dictionary:
 		return none
 	if GameManager.demo_mode:
 		return _demo_input()
+	if not GameManager.online and GameManager.is_bot(player_id):
+		return _bot_input()
 	if GameManager.online:
 		if peer_id == multiplayer.get_unique_id():
 			return GameManager.read_local_input()
@@ -486,6 +504,76 @@ func _demo_input() -> Dictionary:
 		"attack": best < 2.2 and fmod(t, 0.5) < 0.1,
 		"ability": fmod(t, 3.0) < 0.05,
 	}
+
+
+## Бот (игра на одном ПК, слот BOT): гонится за ближайшим, бережётся края, суперсилу жмёт к месту.
+## В BUG BALL бот идёт за мяч и толкает его к чужим воротам.
+var _bot_think: float = 0.0
+var _bot_dir: Vector2 = Vector2.ZERO
+var _bot_ab_wait: float = 1.0
+var _bot_rng: RandomNumberGenerator
+
+
+func _bot_input() -> Dictionary:
+	if _bot_rng == null:
+		_bot_rng = RandomNumberGenerator.new()
+		_bot_rng.randomize()
+	var none := {"dir": Vector2.ZERO, "attack": false, "ability": false}
+	var dt := get_physics_process_delta_time()
+	if is_flipped:
+		return {"dir": Vector2.ZERO, "attack": _bot_rng.randf() < 0.2, "ability": false}
+	if rim_radius > 0.0:
+		return _demo_input()
+	var arena := get_tree().get_first_node_in_group("arena")
+	if arena == null:
+		return none
+	var pos := global_position
+	var target: BaseBug = null
+	var best := INF
+	for other in _other_bugs():
+		var d := pos.distance_to(other.global_position)
+		if d < best:
+			best = d
+			target = other
+	var to := (target.global_position - pos) if target != null else Vector3.ZERO
+	to.y = 0.0
+	_bot_think -= dt
+	_bot_ab_wait -= dt
+	if _bot_think <= 0.0:
+		_bot_think = _bot_rng.randf_range(0.12, 0.3)
+		var want := Vector2(to.x, to.z).normalized()
+		var ball = arena.get("ball")
+		if GameManager.mode == "soccer" and ball is Node3D:
+			# Встать за мячом со стороны своих ворот и толкать его к чужим.
+			var goal_x := 9.0 if (player_id - 1) % 2 == 0 else -9.0
+			var bp: Vector3 = (ball as Node3D).global_position
+			var behind := bp + Vector3(-signf(goal_x) * 0.9, 0, 0)
+			var aim := behind if (pos.x - bp.x) * signf(goal_x) > -0.3 else bp
+			want = Vector2(aim.x - pos.x, aim.z - pos.z).normalized()
+		# Впереди пустота — сворачиваем к центру (на гонке — вбок, где есть пол).
+		var bad: bool = not arena.is_on_floor(pos + linear_velocity * 0.35)
+		for dd: float in [0.5, 1.0, 1.5]:
+			if not arena.is_on_floor(pos + Vector3(want.x, 0, want.y) * dd):
+				bad = true
+		if bad:
+			want = (Vector2(-pos.x, -pos.z).normalized() * 1.5 + want * 0.3).normalized()
+		_bot_dir = want.rotated(_bot_rng.randf_range(-0.35, 0.35))
+	for tt: float in [0.1, 0.25]:
+		if not arena.is_on_floor(pos + linear_velocity * tt + Vector3(_bot_dir.x, 0, _bot_dir.y) * 0.3):
+			_bot_dir = Vector2(-pos.x, -pos.z).normalized()
+			_bot_think = 0.25
+			break
+	var attack := false
+	var ability := false
+	if target != null:
+		var ang := get_facing().angle_to(to) if to.length() > 0.01 else 0.0
+		var reach := body_radius + attack_range + target.body_radius
+		attack = best <= reach and ang < deg_to_rad(attack_arc_deg) * 0.5 and _bot_rng.randf() < 0.35
+		if _bot_ab_wait <= 0.0 and _ability_timer <= 0.0:
+			ability = best < 3.0 and ang < 0.6
+			if ability:
+				_bot_ab_wait = _bot_rng.randf_range(0.8, 2.5)
+	return {"dir": _bot_dir, "attack": attack, "ability": ability}
 
 
 ## Беспомощен ли жук (на спине или оглушён) — такого легче столкнуть с арены.
