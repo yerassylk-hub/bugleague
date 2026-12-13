@@ -1,0 +1,27 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://bugs/stag_beetle/stag_beetle.gd" id="1_bug"]
+
+[sub_resource type="PhysicsMaterial" id="PhysicsMaterial_shell"]
+friction = 0.2
+bounce = 0.3
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_body"]
+radius = 0.62
+
+[node name="StagBeetle" type="RigidBody3D"]
+axis_lock_linear_y = true
+axis_lock_angular_x = true
+axis_lock_angular_y = true
+axis_lock_angular_z = true
+mass = 1.45
+physics_material_override = SubResource("PhysicsMaterial_shell")
+gravity_scale = 0.0
+linear_damp = 4.0
+script = ExtResource("1_bug")
+body_radius = 0.62
+move_force = 34.0
+max_speed = 5.5
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+shape = SubResource("SphereShape3D_body")

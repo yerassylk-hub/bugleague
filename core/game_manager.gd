@@ -34,6 +34,16 @@ const MODES: Dictionary = {
 	"king": {"name": "KING OF THE HILL", "hint": "Stand alone in the glowing circle. Falling off only costs you time."},
 }
 
+## Матч идёт до стольких побед в раундах.
+var wins_to_win: int = 3
+## Страховка от бесконечного матча (много ничьих): после стольких раундов побеждает лидер по очкам.
+var max_rounds: int = 9
+## Сколько раундов сыграно в текущем матче (считает хост).
+var rounds_played: int = 0
+## Итог последнего матча — главное меню показывает его экран результатов.
+## {"winner": pid (0 — ничья), "scores": {pid: побед}, "players": копия players}
+var last_match: Dictionary = {}
+
 var online: bool = false
 var in_game: bool = false
 ## Жуки дерутся сами (запуск с аргументом --demo).
@@ -54,6 +64,8 @@ var _ready_peers: Array[int] = []
 ## На хосте: последний ввод каждого клиента (peer -> {dir, attack, ability}).
 var _remote_inputs: Dictionary = {}
 var _autostart_at: int = 0
+## Для тестов: жуки игроков по порядку (--bugs=ladybug,bumblebee).
+var _cmd_bugs: Array[String] = []
 ## Код комнаты, когда играем через сервер-посредник.
 var room_code: String = ""
 var _relay_url: String = RELAY_URL
@@ -69,6 +81,7 @@ var _upnp_thread: Thread
 
 
 func _ready() -> void:
+	Settings.load_and_apply()
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	multiplayer.connected_to_server.connect(_on_connected)
 	multiplayer.connection_failed.connect(_on_failed.bind("Couldn't connect. Check the IP and make sure your friend pressed HOST ONLINE."))
@@ -86,7 +99,8 @@ func setup_local(count: int) -> void:
 func set_local_count(count: int) -> void:
 	for pid in range(1, MAX_PLAYERS + 1):
 		if pid <= count and not players.has(pid):
-			players[pid] = {"peer": 1, "bug": BugCatalog.IDS[(pid - 1) % BugCatalog.IDS.size()]}
+			var bug: String = _cmd_bugs[pid - 1] if pid <= _cmd_bugs.size() else BugCatalog.IDS[(pid - 1) % BugCatalog.IDS.size()]
+			players[pid] = {"peer": 1, "bug": bug}
 		elif pid > count:
 			players.erase(pid)
 	lobby_changed.emit()
@@ -396,6 +410,8 @@ func start_game() -> void:
 	if not is_host():
 		return
 	scores.clear()
+	rounds_played = 0
+	last_match = {}
 	for pid: int in players:
 		scores[pid] = 0
 	if online:
@@ -404,9 +420,55 @@ func start_game() -> void:
 
 
 ## Следующий раунд: новая случайная арена. Вызывает арена на хосте.
+## Если матч решён (кто-то набрал wins_to_win) — все возвращаются в меню на экран итогов.
 func next_round() -> void:
-	if is_host():
+	if not is_host():
+		return
+	if is_match_over():
+		var w := match_winner()
+		if w == 0:
+			w = _score_leader()
+		if online:
+			_end_match.rpc(w, scores)
+		else:
+			_end_match(w, scores)
+	else:
 		_go_to_arena(_pick_arena())
+
+
+## Кто уже набрал нужное число побед (0 — пока никто).
+func match_winner() -> int:
+	for pid: int in scores:
+		if int(scores[pid]) >= wins_to_win:
+			return pid
+	return 0
+
+
+func is_match_over() -> bool:
+	return match_winner() > 0 or rounds_played >= max_rounds
+
+
+## Единоличный лидер по очкам (0 — ничья).
+func _score_leader() -> int:
+	var best := -1
+	var leader := 0
+	for pid: int in scores:
+		var s := int(scores[pid])
+		if s > best:
+			best = s
+			leader = pid
+		elif s == best:
+			leader = 0
+	return leader
+
+
+@rpc("authority", "call_remote", "reliable")
+func _end_match(winner: int, final_scores: Dictionary) -> void:
+	scores = final_scores
+	last_match = {"winner": winner, "scores": final_scores.duplicate(), "players": players.duplicate(true)}
+	in_game = false
+	_ready_peers.clear()
+	get_tree().change_scene_to_file(MENU_SCENE)
 
 
 func set_mode(id: String) -> void:
@@ -480,6 +542,7 @@ func all_peers_ready() -> bool:
 
 ## Засчитать победу (winner = 0 — ничья). Вызывает арена на хосте.
 func add_win(winner: int) -> void:
+	rounds_played += 1
 	if winner > 0:
 		scores[winner] = int(scores.get(winner, 0)) + 1
 	scores_changed.emit()
@@ -496,7 +559,7 @@ func _sync_scores(s: Dictionary) -> void:
 # --- Запуск из командной строки (для тестов) --------------------------------------
 # Godot --path . -- --local[=N] | --host | --join=IP | --host-room[=КОД] | --join-room=КОД
 #   [--relay=ws://...] [--demo] [--autostart=N] [--shot=файл.png@сек]
-#   [--mode=classic|shrink|king] [--map=stump]
+#   [--mode=classic|shrink|king] [--map=stump] [--bugs=ladybug,bumblebee,...] [--wins=N]
 
 func _handle_cmdline() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -513,6 +576,10 @@ func _handle_cmdline() -> void:
 			mode = a.get_slice("=", 1)
 		elif a.begins_with("--map="):
 			forced_arena = a.get_slice("=", 1)
+		elif a.begins_with("--wins="):
+			wins_to_win = maxi(a.get_slice("=", 1).to_int(), 1)
+		elif a.begins_with("--bugs="):
+			_cmd_bugs.assign(a.get_slice("=", 1).split(","))
 	for a in args:
 		if a.begins_with("--local"):
 			setup_local(a.get_slice("=", 1).to_int() if "=" in a else 2)

@@ -125,6 +125,7 @@ func _build() -> void:
 	row.add_child(_text_tile("3", "WIN", UiStyle.SAGE, [
 		"Push everyone off the edge.",
 		"Last bug standing wins the round.",
+		"First to 3 round wins takes the match!",
 		"Each bug has a SUPER: try them all!",
 	]))
 
