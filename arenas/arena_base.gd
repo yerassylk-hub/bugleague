@@ -109,6 +109,7 @@ func _ready() -> void:
 	add_child(hazards)
 	hazards.floor_radius = floor_radius
 	hazards.hazard_impact.connect(on_hazard_impact)
+	hazards.hazard_impact.connect(func(_p: Vector3, s: float) -> void: Sound.play("land", clampf(s * 0.2, 0.0, 4.0), 0.55, 0.05))
 	_build_mode_props()
 	hud.set_mode(GameManager.mode_title(), GameManager.mode_hint())
 	if "--nohud" in OS.get_cmdline_user_args():
@@ -461,6 +462,7 @@ func end_round_team(pids: Array, banner: String, color: Color) -> void:
 @rpc("authority", "call_local", "reliable")
 func _team_over(pids: Array, banner: String, color: Color) -> void:
 	hud.show_banner(banner, color, true)
+	Sound.round_over(1 if not pids.is_empty() else 0)
 	for pid: int in pids:
 		var b := bugs_root.get_node_or_null("Bug%d" % pid) as BaseBug
 		if b != null:
@@ -497,6 +499,7 @@ func _next_round_later(replay: bool = false) -> void:
 @rpc("authority", "call_local", "reliable")
 func _announce(text: String, color: Color, long: bool) -> void:
 	hud.show_banner(text, color, long)
+	Sound.announce(text)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -504,11 +507,13 @@ func _show_timer(seconds: int) -> void:
 	if not multiplayer.is_server():
 		_time_left = float(seconds)
 	hud.set_timer(seconds)
+	Sound.round_timer(seconds)
 
 
 @rpc("authority", "call_local", "reliable")
 func _round_over(winner: int, timed_out: bool) -> void:
 	_recording = false
+	Sound.round_over(winner)
 	if _wants_replay(timed_out):
 		_start_replay_later()
 	if winner == 0:

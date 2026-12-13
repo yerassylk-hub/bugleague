@@ -19,6 +19,7 @@ config/icon="res://icon.svg"
 [autoload]
 
 GameManager="*res://core/game_manager.gd"
+Sound="*res://core/sound.gd"
 TouchControls="*res://ui/touch/touch_controls.gd"
 
 [display]
@@ -510,8 +511,6 @@ p4_ability={
 
 [rendering]
 
-renderer/rendering_method="forward_plus"
-rendering_device/fallback_to_opengl3=true
 renderer/rendering_method.mobile="gl_compatibility"
 anti_aliasing/quality/msaa_3d=2
 textures/vram_compression/import_etc2_astc=true

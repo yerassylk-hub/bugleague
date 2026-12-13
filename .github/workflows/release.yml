@@ -1,0 +1,104 @@
+# Сборки игры для itch.io и для скачивания: Windows, macOS, Linux и веб-версия (zip для itch).
+# Запускается после каждого пуша в main (и вручную: Actions → Builds → Run workflow).
+# Готовые архивы после пуша в main: страница Releases репозитория → «Bug League (последняя сборка)»
+# (bugleague-web.zip — для itch.io как HTML, index.html лежит сразу в архиве).
+# С других веток — только в Artifacts на странице запуска (проверка, что сборка не сломалась).
+# Автовыгрузка на itch.io (по желанию): в Settings → Secrets and variables → Actions добавить
+#   секрет BUTLER_API_KEY (itch.io → Settings → API keys) и переменную ITCH_GAME = "логин/bug-league".
+name: Builds
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: "4.8"
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    env:
+      BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Godot и шаблоны экспорта (кэш)
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT_VERSION }}-all
+
+      - name: Скачать Godot и шаблоны
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot/templates
+          cd ~/godot
+          base=https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable
+          curl -sSL -o godot.zip $base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip
+          unzip -q godot.zip && rm godot.zip
+          mv Godot_v${GODOT_VERSION}-stable_linux.x86_64 godot
+          curl -sSL -o t.tpz $base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz
+          unzip -q -j t.tpz 'templates/web_nothreads_*' 'templates/windows_release_x86_64.exe' \
+            'templates/linux_release.x86_64' 'templates/macos.zip' 'templates/version.txt' -d templates
+          rm t.tpz
+
+      - name: Собрать все версии
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          cp ~/godot/templates/* ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
+          ~/godot/godot --headless --editor --quit --path . || true
+          mkdir -p build/web build/windows build/macos build/linux dist
+          ~/godot/godot --headless --path . --export-release "Web" build/web/index.html
+          ~/godot/godot --headless --path . --export-release "Windows" build/windows/BugLeague.exe
+          ~/godot/godot --headless --path . --export-release "macOS" build/macos/BugLeague.zip
+          ~/godot/godot --headless --path . --export-release "Linux" build/linux/BugLeague.x86_64
+          test -f build/web/index.wasm
+          test -f build/windows/BugLeague.exe
+          test -f build/macos/BugLeague.zip
+          test -f build/linux/BugLeague.x86_64
+          (cd build/web && zip -qr ../../dist/bugleague-web.zip .)
+          (cd build/windows && zip -qr ../../dist/bugleague-windows.zip .)
+          cp build/macos/BugLeague.zip dist/bugleague-macos.zip
+          (cd build/linux && chmod +x BugLeague.x86_64 && zip -qr ../../dist/bugleague-linux.zip .)
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bugleague-web-itch
+          path: dist/bugleague-web.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bugleague-windows
+          path: dist/bugleague-windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bugleague-macos
+          path: dist/bugleague-macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bugleague-linux
+          path: dist/bugleague-linux.zip
+
+      - name: Выложить в Releases (только main)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest dist/*.zip --title "Bug League (последняя сборка)" \
+            --notes "Сборка с main от $(date -u +'%Y-%m-%d %H:%M') UTC. Для itch.io: bugleague-web.zip (Kind: HTML, This file will be played in the browser) и bugleague-windows.zip (Windows)." --target "$GITHUB_SHA"
+
+      - name: Выгрузить на itch.io (если настроен ключ)
+        if: github.ref == 'refs/heads/main' && env.BUTLER_API_KEY != '' && vars.ITCH_GAME != ''
+        run: |
+          curl -sSL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip -q butler.zip && chmod +x butler
+          ./butler push dist/bugleague-web.zip ${{ vars.ITCH_GAME }}:html5
+          ./butler push dist/bugleague-windows.zip ${{ vars.ITCH_GAME }}:windows
+          ./butler push dist/bugleague-macos.zip ${{ vars.ITCH_GAME }}:mac
+          ./butler push dist/bugleague-linux.zip ${{ vars.ITCH_GAME }}:linux
