@@ -145,6 +145,9 @@ func build_model(m: BugModel) -> void:
 
 
 func on_model_fx(m: BugModel, kind: String) -> void:
+	if kind.begins_with("move"):
+		_move_fx(m, kind)
+		return
 	match kind:
 		"attack":
 			for side: int in [-1, 1]:
@@ -176,3 +179,31 @@ func animate_model(m: BugModel, delta: float) -> void:
 		arm.rotation.y = lerpf(arm.rotation.y, target_y, 1.0 - exp(-20.0 * delta))
 		if not guarding and absf(arm.rotation.x) < 0.05:
 			arm.rotation.z = sin(Time.get_ticks_msec() * 0.003 + side) * 0.08
+
+
+# --- Основной удар: «двойной взмах» -------------------------------------------------
+# Два быстрых взмаха серпами подряд с большой дальностью.
+
+@export_group("Двойной взмах")
+@export var slash_first: float = 4.5
+@export var slash_second: float = 5.5
+@export var slash_delay: float = 0.16
+
+
+func _init() -> void:
+	attack_range = 1.25
+	attack_arc_deg = 130.0
+	attack_cooldown = 0.6
+
+
+func primary_attack() -> void:
+	hit_bugs_in_front(attack_range, attack_arc_deg, slash_first)
+	get_tree().create_timer(slash_delay).timeout.connect(func() -> void:
+		if is_inside_tree() and not is_out and not is_flipped:
+			_fx.rpc("move_slash2", Vector3.ZERO)
+			hit_bugs_in_front(attack_range, attack_arc_deg, slash_second))
+
+
+func _move_fx(m: BugModel, _kind: String) -> void:
+	m.play("attack")
+	Fx.swoosh(m.fx_root(), global_position, m.rotation.y + PI, Color(0.75, 1.0, 0.6, 0.95), body_radius + attack_range * 0.8, attack_arc_deg)

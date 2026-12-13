@@ -11,6 +11,8 @@ signal knocked_out(player_id: int)
 signal flipped(player_id: int)
 signal got_up(player_id: int)
 signal ability_used(player_id: int)
+## Здоровье изменилось (режим PVP). Только на сервере.
+signal damaged(player_id: int, hp: float)
 
 const PLAYER_COLORS: Array[Color] = [
 	Color(1.0, 0.33, 0.3), Color(0.25, 0.6, 1.0), Color(0.35, 0.9, 0.35), Color(1.0, 0.78, 0.15),
@@ -49,10 +51,26 @@ const PLAYER_COLORS: Array[Color] = [
 @export_group("Суперсила")
 @export var ability_cooldown: float = 4.0
 
+@export_group("Здоровье (режим PVP)")
+## 0 — считается от массы: 60 + 40 × масса (тяжёлые живучее).
+@export var max_hp: float = 0.0
+## Сколько HP отнимает единица импульса толчка.
+@export var damage_per_impulse: float = 1.6
+## Удар по перевёрнутому жуку больнее.
+@export var flipped_damage_mult: float = 1.4
+
+@export_group("Снаряд (если жук стреляет)")
+@export var shot_color: Color = Color(1, 0.95, 0.5)
+@export var shot_radius: float = 0.25
+
 # Синхронизируются по сети:
 var is_flipped: bool = false
 var facing_yaw: float = 0.0
 var sync_velocity: Vector3 = Vector3.ZERO
+var hp: float = 100.0
+## Усиления от бонусов на арене (секунд осталось). Синхронизируются для эффектов.
+var speed_boost: float = 0.0
+var power_boost: float = 0.0
 
 var is_out: bool = false
 ## Какой компьютер управляет жуком (в онлайне). 1 — хост.
@@ -61,6 +79,8 @@ var controls_enabled: bool = true
 ## Витрина в меню: без физики, ввода и сети.
 var showcase: bool = false
 var model: BugModel
+## Рисовать ли стандартный «взмах» при атаке (стрелкам и рывкам он не нужен).
+var attack_swoosh: bool = true
 
 var _prev_attack: bool = false
 var _prev_ability: bool = false
@@ -69,6 +89,10 @@ var _ability_timer: float = 0.0
 var _flip_timer: float = 0.0
 var _stun_timer: float = 0.0
 var _normal_linear_damp: float = 0.0
+## Летящие снаряды (на сервере): {pos, dir, left, speed, impulse, stun}
+var _shots: Array[Dictionary] = []
+## Визуал снарядов (на всех компьютерах).
+var _shot_fx: Array[Node3D] = []
 
 
 func _enter_tree() -> void:
@@ -77,7 +101,7 @@ func _enter_tree() -> void:
 	var sync := MultiplayerSynchronizer.new()
 	sync.name = "Sync"
 	var cfg := SceneReplicationConfig.new()
-	for prop: String in [":position", ":facing_yaw", ":is_flipped", ":sync_velocity"]:
+	for prop: String in [":position", ":facing_yaw", ":is_flipped", ":sync_velocity", ":hp", ":speed_boost", ":power_boost"]:
 		var path := NodePath(prop)
 		cfg.add_property(path)
 		cfg.property_set_spawn(path, true)
@@ -93,6 +117,9 @@ func _ready() -> void:
 	axis_lock_angular_y = true
 	axis_lock_angular_z = true
 	_normal_linear_damp = linear_damp
+	if max_hp <= 0.0:
+		max_hp = roundf(60.0 + 40.0 * mass)
+	hp = max_hp
 	model = BugModel.new()
 	model.bug = self
 	add_child(model)
@@ -113,6 +140,9 @@ func _physics_process(delta: float) -> void:
 		return  # клиент: ввод отправляет GameManager, позицию присылает сервер
 
 	sync_velocity = linear_velocity
+	speed_boost = maxf(speed_boost - delta, 0.0)
+	power_boost = maxf(power_boost - delta, 0.0)
+	_update_shots(delta)
 	_attack_timer = maxf(_attack_timer - delta, 0.0)
 	_ability_timer = maxf(_ability_timer - delta, 0.0)
 	_stun_timer = maxf(_stun_timer - delta, 0.0)
@@ -141,8 +171,9 @@ func _physics_process(delta: float) -> void:
 	if dir != Vector2.ZERO:
 		var d3 := Vector3(dir.x, 0.0, dir.y)
 		# Ограничиваем только разгон своими силами; от ударов жук может лететь быстрее.
-		if linear_velocity.dot(d3.normalized()) < max_speed:
-			apply_central_force(d3 * move_force)
+		var boost := 1.45 if speed_boost > 0.0 else 1.0
+		if linear_velocity.dot(d3.normalized()) < max_speed * boost:
+			apply_central_force(d3 * move_force * boost)
 		facing_yaw = lerp_angle(facing_yaw, atan2(d3.x, d3.z), 1.0 - exp(-turn_speed * delta))
 
 	if attack_pressed:
@@ -161,10 +192,50 @@ func push(direction: Vector3, force: float) -> void:
 	direction.y = 0.0
 	if is_out or direction.length_squared() < 0.0001:
 		return
+	var was_flipped := is_flipped
 	apply_central_impulse(direction.normalized() * force)
 	_fx.rpc("hit", direction)
 	if not is_flipped and force / mass >= flip_speed_threshold:
 		flip_over()
+	if GameManager.uses_hp():
+		take_damage(force * damage_per_impulse * (flipped_damage_mult if was_flipped else 1.0))
+
+
+## Отнять здоровье (режим PVP, только на сервере). На нуле — жук вылетает со звёздочками.
+func take_damage(amount: float) -> void:
+	if is_out or amount <= 0.0 or not GameManager.uses_hp():
+		return
+	hp = maxf(hp - amount, 0.0)
+	_fx.rpc("dmg", Vector3(amount, 0, 0))
+	damaged.emit(player_id, hp)
+	if hp <= 0.0:
+		knock_out()
+
+
+func heal(amount: float) -> void:
+	if is_out:
+		return
+	hp = minf(hp + amount, max_hp)
+	damaged.emit(player_id, hp)
+
+
+## Бонус с арены (только на сервере): "heal", "speed", "power", "super".
+func apply_powerup(kind: String) -> void:
+	match kind:
+		"heal":
+			heal(35.0)
+		"speed":
+			speed_boost = 6.0
+		"power":
+			power_boost = 6.0
+		"super":
+			_ability_timer = 0.0
+	_fx.rpc("powerup_" + kind, Vector3.ZERO)
+
+
+## Сила своих ударов (бонус POWER — в полтора раза сильнее).
+func power_mult() -> float:
+	return 1.5 if power_boost > 0.0 else 1.0
 
 
 ## Перевернуть на спину. Встаёт сам через get_up_time × (масса / reference_mass).
@@ -202,6 +273,78 @@ func knock_out() -> void:
 	set_deferred("collision_mask", 0)
 	knocked_out.emit(player_id)
 	get_tree().create_timer(1.5).timeout.connect(queue_free)
+
+
+## Основной удар (кнопка атаки). У каждого жука свой — переопределите. Только на сервере.
+## По умолчанию — взмах перед собой.
+func primary_attack() -> void:
+	var facing := get_facing()
+	var run_bonus := maxf(linear_velocity.dot(facing), 0.0) * mass * momentum_transfer
+	var impulse := attack_impulse + run_bonus
+	var hit := hit_bugs_in_front(attack_range, attack_arc_deg, impulse)
+	if not hit.is_empty():
+		apply_central_impulse(-facing * impulse * attack_recoil)
+
+
+## Выстрелить снарядом вперёд (только на сервере). Визуал рисуется у всех.
+func shoot(speed: float, max_range: float, impulse: float, stun_time: float = 0.0) -> void:
+	var dir := get_facing()
+	_shots.append({"pos": global_position + dir * (body_radius + 0.1), "dir": dir, "left": max_range,
+		"speed": speed, "impulse": impulse * power_mult(), "stun": stun_time})
+	_fx.rpc("shot", dir * speed)
+
+
+func _update_shots(delta: float) -> void:
+	var i := 0
+	while i < _shots.size():
+		var s := _shots[i]
+		var step: float = s["speed"] * delta
+		s["pos"] += s["dir"] * step
+		s["left"] -= step
+		var done: bool = s["left"] <= 0.0
+		if not done:
+			for other in _other_bugs():
+				var p: Vector3 = s["pos"]
+				if Vector2(other.global_position.x - p.x, other.global_position.z - p.z).length() < other.body_radius + shot_radius:
+					other.push(s["dir"], s["impulse"])
+					if s["stun"] > 0.0:
+						other.stun(s["stun"])
+					done = true
+					break
+		if done:
+			_shots.remove_at(i)
+			_fx.rpc("shot_end", s["pos"])
+		else:
+			i += 1
+
+
+## Визуал снаряда (на всех компьютерах): светящийся шарик летит вперёд.
+func _spawn_shot_fx(velocity: Vector3) -> void:
+	var root := model.fx_root() if model != null else null
+	if root == null:
+		return
+	var orb := MeshInstance3D.new()
+	orb.mesh = BugModel.ball(shot_radius)
+	orb.material_override = BugModel.toon_material(shot_color, 0.3, 2.0)
+	orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(orb)
+	orb.global_position = global_position + velocity.normalized() * (body_radius + 0.1) + Vector3.UP * 0.45
+	_shot_fx.append(orb)
+	var life := 8.0 / maxf(velocity.length(), 0.1)
+	var tw := orb.create_tween()
+	tw.tween_property(orb, "global_position", orb.global_position + velocity * life, life)
+	tw.tween_callback(func() -> void:
+		_shot_fx.erase(orb)
+		orb.queue_free())
+
+
+func _end_shot_fx(pos: Vector3) -> void:
+	if _shot_fx.is_empty():
+		return
+	var orb: Node3D = _shot_fx.pop_front()
+	if is_instance_valid(orb):
+		Fx.burst(orb.get_parent(), Vector3(pos.x, orb.global_position.y, pos.z), shot_color, 10, 4.0, 0.3, true, 0.0, 0.4)
+		orb.queue_free()
 
 
 # --- Для моделек (переопределяются в жуках) ---------------------------------
@@ -247,7 +390,7 @@ func hit_bugs_in_front(reach: float, arc_deg: float, impulse: float) -> Array[Ba
 			continue
 		if facing.angle_to(to_other) > deg_to_rad(arc_deg) * 0.5:
 			continue
-		other.push(to_other, impulse)
+		other.push(to_other, impulse * power_mult())
 		hit.append(other)
 	return hit
 
@@ -260,7 +403,7 @@ func hit_bugs_in_radius(radius: float, impulse: float) -> Array[BaseBug]:
 		to_other.y = 0.0
 		if to_other.length() > radius + other.body_radius:
 			continue
-		other.push(to_other if to_other.length() > 0.01 else get_facing(), impulse)
+		other.push(to_other if to_other.length() > 0.01 else get_facing(), impulse * power_mult())
 		hit.append(other)
 	return hit
 
@@ -322,12 +465,7 @@ func _try_attack() -> void:
 		return
 	_attack_timer = attack_cooldown
 	_fx.rpc("attack", Vector3.ZERO)
-	var facing := get_facing()
-	var run_bonus := maxf(linear_velocity.dot(facing), 0.0) * mass * momentum_transfer
-	var impulse := attack_impulse + run_bonus
-	var hit := hit_bugs_in_front(attack_range, attack_arc_deg, impulse)
-	if not hit.is_empty():
-		apply_central_impulse(-facing * impulse * attack_recoil)
+	primary_attack()
 
 
 func _get_up() -> void:
@@ -339,5 +477,12 @@ func _get_up() -> void:
 ## Сервер → все: проиграть анимацию события.
 @rpc("authority", "call_local", "reliable")
 func _fx(kind: String, v: Vector3) -> void:
+	match kind:
+		"shot":
+			_spawn_shot_fx(v)
+			return
+		"shot_end":
+			_end_shot_fx(v)
+			return
 	if model != null:
 		model.play(kind, v)

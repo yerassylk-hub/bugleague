@@ -53,6 +53,8 @@ var _card_desc: Label
 var _card_bars: Dictionary = {}
 var _card_cooldown: Label
 var _preview_id: String = ""
+var _tiles: Dictionary = {}  ## bug_id -> Button в окне выбора
+var _pick_btn: Button
 var _picker: Control
 var _settings: Control
 var _results: Control
@@ -388,6 +390,9 @@ func _animate_sparring(delta: float) -> void:
 
 func _open_picker() -> void:
 	_picker.visible = true
+	var me := GameManager.my_player_id()
+	if me > 0:
+		_preview(GameManager.players[me]["bug"])
 	_picker.modulate.a = 0.0
 	_picker.create_tween().tween_property(_picker, "modulate:a", 1.0, 0.18)
 
@@ -402,6 +407,11 @@ func _close_picker() -> void:
 
 func _preview(bug_id: String) -> void:
 	_preview_id = bug_id
+	for id: String in _tiles:
+		var t: Button = _tiles[id]
+		var on := id == bug_id
+		t.add_theme_stylebox_override("normal", UiStyle.box(Color(UiStyle.ACCENT, 0.45) if on else Color(1, 1, 1, 0.07), 18, 4))
+	_pick_btn.text = "SELECT  %s" % BugCatalog.display_name(bug_id).to_upper()
 	_refresh()
 
 
@@ -1234,7 +1244,7 @@ func _build_picker(root: Control) -> Control:
 	var head := UiStyle.title("CHOOSE YOUR BUG", 50, UiStyle.CREAM)
 	head.label_settings.font = _logo_font()
 	v.add_child(head)
-	v.add_child(UiStyle.label("Hover to see the stats on the left · click to pick", 17, UiStyle.MUTED))
+	v.add_child(UiStyle.label("Click a bug to see its stats on the left, then press SELECT", 17, UiStyle.MUTED))
 	var grid := GridContainer.new()
 	grid.columns = 3
 	grid.add_theme_constant_override("h_separation", 14)
@@ -1242,10 +1252,19 @@ func _build_picker(root: Control) -> Control:
 	v.add_child(grid)
 	for id: String in BugCatalog.IDS:
 		grid.add_child(_picker_tile(id))
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 16)
+	v.add_child(row)
 	var close := UiStyle.button("CLOSE", UiStyle.STONE, 24)
-	close.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	close.pressed.connect(_close_picker)
-	v.add_child(close)
+	row.add_child(close)
+	_pick_btn = UiStyle.button("SELECT", UiStyle.ACCENT, 30)
+	_pick_btn.custom_minimum_size.x = 260
+	_pick_btn.pressed.connect(func() -> void:
+		if _preview_id != "":
+			_pick(_preview_id))
+	row.add_child(_pick_btn)
 	return holder
 
 
@@ -1274,8 +1293,8 @@ func _picker_tile(id: String) -> Control:
 	v.add_child(n)
 	var role := UiStyle.pill(UiStyle.ACCENT, BugCatalog.role(id), 14)
 	v.add_child(role)
-	b.mouse_entered.connect(_preview.bind(id))
-	b.pressed.connect(_pick.bind(id))
+	b.pressed.connect(_preview.bind(id))
+	_tiles[id] = b
 	return b
 
 

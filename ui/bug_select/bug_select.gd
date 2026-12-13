@@ -42,6 +42,7 @@ var _card_badges: Array[HBoxContainer] = []
 var _player_chips: Dictionary = {}  # pid -> PanelContainer в шапке
 var _banner: Label
 var _bg_mat: ShaderMaterial
+var _select_btn: Button
 
 
 func _ready() -> void:
@@ -133,16 +134,38 @@ func _begin_fight() -> void:
 	tw.chain().tween_callback(GameManager.start_game)
 
 
+## Клик по карточке только показывает жука (можно спокойно посмотреть всех).
+## Выбор — кнопкой SELECT, повторным кликом по той же карточке или клавишей атаки.
 func _on_card_clicked(index: int) -> void:
 	if _starting:
 		return
-	# Мышью выбирает первый ещё не определившийся игрок.
 	for pid in _pids:
 		if not _locked[pid]:
-			_cursor[pid] = index
-			_lock(pid, true)
+			if int(_cursor[pid]) == index and _focus_pid == pid:
+				_lock(pid, true)
+			else:
+				_cursor[pid] = index
+				_focus_pid = pid
 			_refresh(false)
 			return
+
+
+func _on_select_pressed() -> void:
+	if _starting:
+		return
+	var pid := _first_unlocked()
+	if pid > 0:
+		_lock(pid, true)
+		_refresh(false)
+
+
+func _first_unlocked() -> int:
+	if not _locked.get(_focus_pid, true):
+		return _focus_pid
+	for pid in _pids:
+		if not _locked[pid]:
+			return pid
+	return 0
 
 
 # --- Данные ------------------------------------------------------------------------
@@ -187,6 +210,10 @@ func _collect_stats() -> void:
 # --- Обновление ---------------------------------------------------------------------
 
 func _refresh(instant: bool) -> void:
+	if _select_btn != null:
+		var next := _first_unlocked()
+		_select_btn.visible = next > 0 and not _starting
+		_select_btn.text = "SELECT  P%d" % next if _pids.size() > 1 else "SELECT"
 	var bug_id: String = BugCatalog.IDS[int(_cursor[_focus_pid])]
 	var color := GameManager.player_color(_focus_pid)
 	_show_hero(bug_id, color, instant)
@@ -399,7 +426,13 @@ func _build_ui() -> void:
 		row.add_child(_make_card(i))
 
 	# Подсказка по управлению.
-	var hint := UiStyle.label("◀ ▶  choose      ATTACK  lock in      ABILITY  change      ESC  back", 20, UiStyle.MUTED)
+	_select_btn = UiStyle.button("SELECT", UiStyle.ACCENT, 34)
+	_select_btn.position = Vector2(660, 630)
+	_select_btn.custom_minimum_size = Vector2(270, 84)
+	_select_btn.pressed.connect(_on_select_pressed)
+	add_child(_select_btn)
+
+	var hint := UiStyle.label("◀ ▶ or click  look      ATTACK / SELECT  lock in      ABILITY  change      ESC  back", 20, UiStyle.MUTED)
 	hint.position = Vector2(0, 1022)
 	hint.size = Vector2(1920, 40)
 	add_child(hint)

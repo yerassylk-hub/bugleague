@@ -106,8 +106,36 @@ func animate_model(m: BugModel, delta: float) -> void:
 
 
 func on_model_fx(m: BugModel, kind: String) -> void:
+	if kind.begins_with("move"):
+		_move_fx(m, kind)
+		return
 	if kind != "ability":
 		return
 	_fx_spin = spin_time
 	m.squash(Vector3(1.3, 0.7, 1.3))
 	Fx.ring(m.fx_root(), global_position, Color(1, 0.4, 0.35, 0.9), body_radius + spin_reach + 0.4, 0.35)
+
+
+# --- Основной удар: «удар панцирем» --------------------------------------------------
+# Резко раздувает панцирь — отталкивает всех вплотную вокруг себя.
+
+@export_group("Удар панцирем")
+@export var bump_reach: float = 0.6
+@export var bump_impulse: float = 5.0
+
+
+func _init() -> void:
+	attack_cooldown = 0.55
+	attack_swoosh = false
+
+
+func primary_attack() -> void:
+	hit_bugs_in_radius(body_radius + bump_reach, bump_impulse)
+	_fx.rpc("move_bump", Vector3.ZERO)
+
+
+func _move_fx(m: BugModel, _kind: String) -> void:
+	var shell: Node3D = m.parts["shell"]
+	shell.scale = Vector3.ONE * 1.3
+	m.squash(Vector3(1.35, 0.75, 1.35))
+	Fx.ring(m.fx_root(), global_position, Color(1, 0.45, 0.4, 0.9), body_radius + bump_reach + 0.3, 0.25)

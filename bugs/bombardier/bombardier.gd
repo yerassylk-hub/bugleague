@@ -64,6 +64,9 @@ func animate_model(m: BugModel, delta: float) -> void:
 
 
 func on_model_fx(m: BugModel, kind: String) -> void:
+	if kind.begins_with("move"):
+		_move_fx(m, kind)
+		return
 	if kind != "ability":
 		return
 	_rocket = 0.5
@@ -77,3 +80,31 @@ func on_model_fx(m: BugModel, kind: String) -> void:
 		Fx.burst(root, global_position + dir * (0.8 + i % 2 * 0.6) + Vector3.UP * 0.4, Color(1, 0.97, 0.92, 0.85), 8, 3.0, 0.5, false, -1.0, 0.9)
 	Fx.burst(root, global_position + back * 0.7 + Vector3.UP * 0.4, Color(1, 0.6, 0.25), 10, 5.0, 0.3, true, 0.0, 0.5)
 	Fx.shake(m, 0.25)
+
+
+# --- Основной удар: «горячие брызги» -------------------------------------------------
+# Короткий конус горячего пара вперёд: слабо толкает, но обжигает (доп. урон в PVP).
+
+@export_group("Горячие брызги")
+@export var spray_range: float = 2.3
+@export_range(10.0, 180.0) var spray_arc_deg: float = 70.0
+@export var spray_impulse: float = 3.2
+@export var spray_extra_damage: float = 4.0
+
+
+func _init() -> void:
+	attack_cooldown = 0.65
+	attack_swoosh = false
+
+
+func primary_attack() -> void:
+	_fx.rpc("move_spray", Vector3.ZERO)
+	for other in hit_bugs_in_front(spray_range, spray_arc_deg, spray_impulse):
+		other.take_damage(spray_extra_damage * power_mult())
+
+
+func _move_fx(m: BugModel, _kind: String) -> void:
+	var f := get_facing()
+	for i in 3:
+		var dir := f.rotated(Vector3.UP, deg_to_rad((i - 1) * spray_arc_deg * 0.3))
+		Fx.burst(m.fx_root(), global_position + dir * (0.9 + i % 2 * 0.5) + Vector3.UP * 0.4, Color(1, 0.95, 0.88, 0.8), 6, 2.5, 0.35, false, -1.0, 0.6)
