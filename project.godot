@@ -10,7 +10,7 @@ config_version=5
 
 [application]
 
-config/name="Жучья лига"
+config/name="Insecton"
 config/description="Арена-бои жуков в 3D на 2–4 игроков: на одном ПК или онлайн. NIS GameJam."
 run/main_scene="res://ui/main_menu.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")

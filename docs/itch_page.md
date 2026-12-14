@@ -1,13 +1,13 @@
 # Страница игры на itch.io (текст для копирования)
 
-**Title:** Bug League
+**Title:** Insecton
 **Short description / tagline:** Physics arena brawl for 2–4 bugs. Knock everyone off the leaf!
 **Kind of project:** HTML (браузерная версия) + Windows/macOS/Linux файлами для скачивания
 **Classification:** Game · **Genre:** Fighting / Party · **Tags:** physics, local-multiplayer, online, 3D, cute, party
 
 ## Description (вставить в поле Description)
 
-**Bug League** is a 3D arena brawler for 2–4 players where physics *is* the gameplay.
+**Insecton** is a 3D arena brawler for 2–4 players where physics *is* the gameplay.
 You are a tiny bug in a giant human world: a leaf on a pond, a tree stump, a spinning picnic plate,
 a frozen puddle. Push, flip and knock your rivals off the arena. Last bug standing wins!
 
@@ -41,14 +41,14 @@ Made in Godot 4.8. All 3D models are built from shapes in code; all sounds and m
 
 ## Описание по-русски (если нужно дублировать)
 
-**Bug League («Жучья лига»)** — 3D арена-бои жуков на 2–4 игроков, где физика и есть геймплей.
+**Insecton** — 3D арена-бои жуков на 2–4 игроков, где физика и есть геймплей.
 Сталкивайте, переворачивайте и выбивайте соперников с листка, пенька, крутящейся тарелки или льда.
 Последний жук на арене побеждает. У каждого из 9 жуков два своих приёма, 3 режима, боты, матч до 3 побед.
 Управление: P1 — WASD, Space, Left Shift; P2 — стрелки, Enter, Right Shift; P3–P4 — геймпады (A — удар, X — суперсила). Esc — пауза.
 Онлайн: PLAY ONLINE → CREATE ROOM, друзья вводят код из 4 букв.
 
 ## Загрузка (по инструкции организаторов)
-1. Releases репозитория → «Bug League (последняя сборка)» → скачать `bugleague-web.zip` и `bugleague-windows.zip`.
+1. Releases репозитория → «Insecton (последняя сборка)» → скачать `bugleague-web.zip` и `bugleague-windows.zip`.
 2. itch.io → Upload new project → Kind of project: **HTML**.
 3. Uploads: `bugleague-web.zip` → галочка **This file will be played in the browser**.
    Ещё по желанию: `bugleague-windows.zip` (отметить Windows), `bugleague-macos.zip`, `bugleague-linux.zip`.

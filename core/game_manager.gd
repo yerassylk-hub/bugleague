@@ -233,7 +233,7 @@ func _upnp_worker(upnp: UPNP) -> void:
 	# get_gateway() без найденных устройств печатает ошибку в консоль — спрашиваем только после успеха.
 	var gw: UPNPDevice = upnp.get_gateway() if err == UPNP.UPNP_RESULT_SUCCESS and upnp.get_device_count() > 0 else null
 	if gw != null and gw.is_valid_gateway():
-		if upnp.add_port_mapping(PORT, PORT, "Bug League", "UDP", 0) == UPNP.UPNP_RESULT_SUCCESS:
+		if upnp.add_port_mapping(PORT, PORT, "Insecton", "UDP", 0) == UPNP.UPNP_RESULT_SUCCESS:
 			ip = upnp.query_external_address()
 		else:
 			upnp = null
