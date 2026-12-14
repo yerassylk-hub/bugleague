@@ -1,4 +1,4 @@
-# Звук «Bug League»
+# Звук «Insecton»
 
 Все звуковые эффекты (`audio/sfx/*.wav`) и музыка (`audio/music/*.ogg`) сгенерированы
 кодом командой проекта: `audio/_src/generate.py` (numpy + scipy, музыка кодируется ffmpeg).

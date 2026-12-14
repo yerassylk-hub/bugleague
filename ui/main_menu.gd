@@ -920,9 +920,9 @@ func _build_logo(root: Control) -> void:
 	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	logo.add_child(words)
 	var line := HBoxContainer.new()
-	line.add_theme_constant_override("separation", 22)
+	line.add_theme_constant_override("separation", 0)
 	words.add_child(line)
-	for part: Array in [["BUG", UiStyle.ACCENT], ["LEAGUE", UiStyle.CREAM]]:
+	for part: Array in [["INSECT", UiStyle.ACCENT], ["ON", UiStyle.CREAM]]:
 		var l := UiStyle.title(part[0], 92, part[1])
 		l.label_settings.font = _logo_font()
 		l.label_settings.outline_size = 20

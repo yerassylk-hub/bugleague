@@ -541,7 +541,7 @@ func _show_timer(seconds: int) -> void:
 
 @rpc("authority", "call_local", "reliable")
 func _round_over(winner: int, timed_out: bool) -> void:
-	_recording = false
+	_stop_recording_soon()
 	Sound.round_over(winner)
 	if _wants_replay(timed_out):
 		_start_replay_later()
@@ -911,6 +911,13 @@ func _record_frame() -> void:
 		_rec.pop_front()
 
 
+## Запись идёт ещё чуть-чуть после конца раунда: жук помечается выбывшим (и улетает)
+## на долю секунды позже сигнала, иначе повтор не знает, кто вылетел, и смотрит в пустоту.
+func _stop_recording_soon() -> void:
+	await get_tree().create_timer(0.2, false).timeout
+	_recording = false
+
+
 func _started_visual() -> bool:
 	return bugs_root.get_child_count() > 0
 
@@ -949,6 +956,14 @@ func _begin_replay() -> void:
 				_replay_ko[pid] = false
 				_replay_ko_pid = pid
 				_replay_focus = frame[pid]["pos"]
+	if _replay_ko_pid == 0 and not _rec.is_empty():
+		# Вылета в записи нет — смотрим на середину драки, а не в центр арены.
+		var last: Dictionary = _rec[_rec.size() - 1]
+		var sum := Vector3.ZERO
+		for pid: int in last:
+			sum += last[pid]["pos"]
+		if not last.is_empty():
+			_replay_focus = sum / float(last.size())
 	bugs_root.visible = false
 	_replay_t = 0.0
 	_replay_u = 0.0

@@ -1,6 +1,6 @@
 # Сборки игры для itch.io и для скачивания: Windows, macOS, Linux и веб-версия (zip для itch).
 # Запускается после каждого пуша в main (и вручную: Actions → Builds → Run workflow).
-# Готовые архивы после пуша в main: страница Releases репозитория → «Bug League (последняя сборка)»
+# Готовые архивы после пуша в main: страница Releases репозитория → «Insecton (последняя сборка)»
 # (bugleague-web.zip — для itch.io как HTML, index.html лежит сразу в архиве).
 # С других веток — только в Artifacts на странице запуска (проверка, что сборка не сломалась).
 # Автовыгрузка на itch.io (по желанию): в Settings → Secrets and variables → Actions добавить
@@ -90,7 +90,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest dist/*.zip --title "Bug League (последняя сборка)" \
+          gh release create latest dist/*.zip --title "Insecton (последняя сборка)" \
             --notes "Сборка с main от $(date -u +'%Y-%m-%d %H:%M') UTC. Для itch.io: bugleague-web.zip (Kind: HTML, This file will be played in the browser) и bugleague-windows.zip (Windows)." --target "$GITHUB_SHA"
 
       - name: Выгрузить на itch.io (если настроен ключ)
