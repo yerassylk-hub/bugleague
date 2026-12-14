@@ -85,8 +85,9 @@ func _build_overlay() -> void:
 	if GameManager.online:
 		_main.add_child(UiStyle.label("Online the match keeps going.", 18, UiStyle.MUTED))
 	_button(_main, "CONTINUE", UiStyle.ACCENT, 34, toggle)
-	_button(_main, "SETTINGS", UiStyle.SLATE, 28, _show_page.bind(_settings))
-	_button(_main, "CONTROLS", UiStyle.SLATE, 28, _show_page.bind(_controls))
+	# Страницы ещё не созданы: берём их в момент нажатия, а не сейчас (иначе bind(null) прячет всё).
+	_button(_main, "SETTINGS", UiStyle.SLATE, 28, func() -> void: _show_page(_settings))
+	_button(_main, "CONTROLS", UiStyle.SLATE, 28, func() -> void: _show_page(_controls))
 	_button(_main, "EXIT TO MENU", UiStyle.STONE, 26, func() -> void:
 		get_tree().paused = false
 		GameManager.leave_to_menu())
